@@ -55,7 +55,7 @@ python() {
     cd "$SRC/cpython-$SDK"
     # 3.14's configure only makes a framework for iOS; a static libpython with its modules inside is what 3.15 allows
     # (gh-156109), and all this app needs: the recompiler is plain Python.
-    perl -0pi -e 's/as_fn_error \$\? "iOS builds must use --enable-framework"[^\n]*/:/g' configure
+    sed -i '' '/iOS) as_fn_error .*iOS builds must use --enable-framework/d' configure
     local bin=$PWD/Apple/iOS/Resources/bin
     [ -d "$bin" ] || bin=$PWD/iOS/Resources/bin
     local host=arm64-apple-ios$IOS_MIN
