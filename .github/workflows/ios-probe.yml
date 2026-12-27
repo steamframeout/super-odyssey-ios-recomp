@@ -1,0 +1,17 @@
+name: ios-probe
+on:
+  push:
+    branches: [ios]
+    paths: ['.github/workflows/ios-probe.yml']
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - run: |
+          S=$(xcrun --sdk iphoneos --show-sdk-path); cd $S/System/Library/Frameworks/UIKit.framework/Headers
+          grep -ln "ReservedRegion\|UIHinge" *.h
+          for f in $(grep -ln "ReservedRegion\|UIHinge" *.h | grep -i "reserved\|hinge"); do echo "=== $f"; cat $f | grep -v "^//"; done
+          grep -n "eservedRegion" -B3 -A6 UIView.h | head -120
+          xcrun simctl list devicetypes | grep -i iphone | tail -12; xcrun simctl list runtimes
+          sysctl hw.ncpu hw.memsize
