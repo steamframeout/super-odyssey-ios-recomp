@@ -71,6 +71,7 @@ Settings g_settings = {
     .fsr1_sharpness = 90,
     .deband = true,
     .motion_blur = true,  // (as the Switch)
+    .touch_size = 100, .touch_opacity = 55, .touch_haptics = true,
     .hud_quality = 0,  // (Switch: as the game draws it. The 0.4.4 sharpening, hud_sharpen, made the art look aliased - owner 2026-11-21)
     .antialias = AA_OFF,  // (owner 2026-11-20: the defaults for everyone - Off)
     .rumble = true,
@@ -154,6 +155,20 @@ static void settings_steam_deck(void) {
     g_settings.menu_guide_button = false;
 }
 
+#ifdef RT_IOS
+// An iPhone's first start: the picture in the screen's own shape, whichever display and way up; as sharp as the GPU holds
+// 60 at, upscaled by MetalFX; the whole 16:9 view kept where the screen is squarer (iPhone Duo: more above and below).
+static void settings_iphone(void) {
+    g_settings.aspect = ASPECT_FILL;
+    g_settings.narrow_full = 1;
+    g_settings.hud_edges = 0;  // (on the long phones the picture's corners are under the camera and the curves)
+    g_settings.res_mode = RES_DYNAMIC;
+    g_settings.upscaler = UPSCALE_METALFX;
+    g_settings.memory = MEMORY_LOW;
+    g_settings.check_updates = false;  // (the app is updated by what installed it)
+    g_settings.deband = false;
+}
+#endif
 // A low-end PC's first start (owner 2026-12-04): the open crash and slowness reports come from integrated graphics
 // (Intel HD / UHD) and 8 GB of RAM on the full defaults, so there the menu's low-end choices are made from the start
 // instead of after a crash - integrated graphics: internal resolution 50% of Docked rendering with the game's dynamic
@@ -498,6 +513,9 @@ void settings_load(void) {
     g_settings_loaded = true;
     // Steam Deck: fitted to its screen unless chosen otherwise (the settings file, read below, wins)
     if (plat_is_steam_deck()) settings_steam_deck();
+#ifdef RT_IOS
+    settings_iphone();
+#endif
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (!f && !getenv("ODYSSEY_SETTINGS")) f = fopen("odyssey.ini", "r");  // (the settings of the earlier builds)
     if (!f && !getenv("ODYSSEY_SETTINGS")) f = fopen("larecomp.ini", "r");
@@ -623,6 +641,10 @@ void settings_load(void) {
         else if (!strcmp(key, "hud_position")) g_settings.hud_edges = strcmp(val, "centered") != 0;
         else if (!strcmp(key, "snapshot_ui")) g_settings.snapshot_clean = !strcmp(val, "hidden");
         else if (!strcmp(key, "tutorial_videos")) g_settings.tutorial_videos = atoi(val) != 0;
+        else if (!strcmp(key, "portrait_picture")) g_settings.portrait_picture = clampi(atoi(val), 0, 2);
+        else if (!strcmp(key, "touch_size")) g_settings.touch_size = clampi(atoi(val), 70, 140);
+        else if (!strcmp(key, "touch_opacity")) g_settings.touch_opacity = clampi(atoi(val), 10, 100);
+        else if (!strcmp(key, "touch_haptics")) g_settings.touch_haptics = atoi(val) != 0;
         else if (!strcmp(key, "narrow_view")) g_settings.narrow_full = !strcmp(val, "full");
         else if (!strcmp(key, "low_latency")) { int v = atoi(val); g_settings.low_latency = v >= 0 && v <= 2 ? v : 0; }
         else if (!strcmp(key, "fsr3_mode")) g_settings.fsr3_mode = named_option(val, fsr3_modes, DLSS_MODE_COUNT);
@@ -887,6 +909,9 @@ void settings_save(void) {
     fprintf(f, "hud_position = %s\n", g_settings.hud_edges ? "edges" : "centered");
     fprintf(f, "snapshot_ui = %s\n", g_settings.snapshot_clean ? "hidden" : "shown");
     fprintf(f, "tutorial_videos = %d\n", g_settings.tutorial_videos);
+#ifdef RT_IOS
+    fprintf(f, "portrait_picture = %d\ntouch_size = %d\ntouch_opacity = %d\ntouch_haptics = %d\n", g_settings.portrait_picture, g_settings.touch_size, g_settings.touch_opacity, g_settings.touch_haptics);
+#endif
     fprintf(f, "narrow_view = %s\n", g_settings.narrow_full ? "full" : "cropped");
     fprintf(f, "temporal_backend = %s\n", temporal_backends[g_settings.temporal_backend]);
     fprintf(f, "fsr3_mode = %s\n", fsr3_modes[g_settings.fsr3_mode]);
@@ -1081,6 +1106,9 @@ bool settings_restore_switch(char *backup, size_t backup_size) {
     g_settings = g_first_start;
     memcpy(g_settings.gpu, keep.gpu, sizeof keep.gpu);  // (before settings_low_end so hybrid laptops probe the chosen GPU)
     if (plat_is_steam_deck()) settings_steam_deck();
+#ifdef RT_IOS
+    settings_iphone();
+#endif
     settings_low_end(false);  // (a low-end PC's first-start choices again)
     g_settings.low_gpu_memory = false;  // (Restore defaults: don't silently enable Low GPU memory mode)
     g_settings.deband = false;

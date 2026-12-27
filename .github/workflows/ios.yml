@@ -1,9 +1,10 @@
 # The iPhone / iPad app (docs/ios.md): an unsigned IPA, kept as an artifact of the run. No game files and no game code
 # are involved: the phone builds the game code from the player's own copy, with the compiler inside the app.
-#   libs     SDL3, FFmpeg                      (cached by their pinned versions)
+#   app      SDL3 and FFmpeg (cached by their pinned versions), the app itself; once more for the simulator, with pictures of
+#            the setup pages on iPhone Duo's displays
 #   python   CPython for the recompiler        (cached)
-#   llvm     clang + lld for the phone         (cached; about an hour the first time)
-#   app      the app itself, then the IPA
+#   llvm     clang + lld for the phone         (cached; an hour or more the first time)
+#   ipa      the phone's own compiler, then everything in one IPA
 name: ios
 
 on:
@@ -22,18 +23,57 @@ env:
   IOS_MIN: '17.0'
 
 jobs:
-  deps:
+  app:
+    # Xcode 27.1 or later: an app built with an older SDK is letterboxed on iPhone Duo's inner display
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "h=$(sed -n '/^libs()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: libs
+        uses: actions/cache@v4
+        with: {path: build/ios/deps, key: "ios-libs-${{ steps.key.outputs.h }}"}
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: brew install --quiet cmake ninja || true; tools/ios/deps.sh libs
+      - run: |
+          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; sysctl hw.ncpu hw.memsize
+          make IOS=1 -k -j$(sysctl -n hw.ncpu) > make.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" make.log | head -150; exit 1; }
+          grep "warning:" make.log | grep -E "runtime/(ios|nvn/metal|ui)" | sort | uniq -c | head -40 || true
+          ls -lh build/ios/app/SuperOdysseyRecomp
+      - uses: actions/upload-artifact@v4
+        with: {name: ios-app, path: build/ios/app/SuperOdysseyRecomp, retention-days: 7, if-no-files-found: error}
+
+  sim:
+    needs: app
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "h=$(sed -n '/^libs()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: libs
+        uses: actions/cache@v4
+        with: {path: build/ios-sim/deps, key: "ios-sim-libs-${{ steps.key.outputs.h }}"}
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: brew install --quiet cmake ninja || true; IOS_SDK=iphonesimulator tools/ios/deps.sh libs
+      - run: |
+          make IOS=sim -j$(sysctl -n hw.ncpu) > make.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" make.log | head -80; exit 1; }
+          tools/ios/package.sh sim
+          tools/ios/sim_shots.sh build/ios-sim/SuperOdyssey.app shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: ios-pictures, path: shots, retention-days: 7}
+
+  tools:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {what: libs, out: deps}
-          - {what: python, out: python}
-          - {what: llvm, out: llvm}
+        what: [python, llvm]
     name: ${{ matrix.what }}
-    # Xcode 27.1 or later: an app built with an older SDK is letterboxed on iPhone Duo's inner display
     runs-on: xcode-27
     timeout-minutes: 350
+    concurrency: {group: "ios-tools-${{ matrix.what }}"}  # (a second push waits for the first one's cache)
     steps:
       - uses: actions/checkout@v4
       - id: key
@@ -41,16 +81,33 @@ jobs:
       - id: cache
         uses: actions/cache@v4
         with:
-          path: build/ios/${{ matrix.out }}
+          path: build/ios/${{ matrix.what }}
           key: ${{ steps.key.outputs.key }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
           brew install --quiet cmake ninja python@3.14 || true
           tools/ios/deps.sh ${{ matrix.what }}
       - uses: actions/upload-artifact@v4
         with:
           name: ios-${{ matrix.what }}
-          path: build/ios/${{ matrix.out }}
+          path: build/ios/${{ matrix.what }}
           retention-days: 7
           if-no-files-found: error
+
+  ipa:
+    needs: [app, tools]
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: ios-app, path: build/ios/app}
+      - uses: actions/download-artifact@v4
+        with: {name: ios-python, path: build/ios/python}
+      - uses: actions/download-artifact@v4
+        with: {name: ios-llvm, path: build/ios/llvm}
+      - run: |
+          make IOS=1 ios-builder
+          tools/ios/package.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: SuperOdyssey-iOS, path: build/SuperOdyssey-iOS.ipa, retention-days: 90, if-no-files-found: error}

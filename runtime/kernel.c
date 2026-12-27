@@ -346,6 +346,9 @@ static void *thread_main(void *arg) {
 #endif
     crash_handler_install();
     if (guest_prio_high(t->prio) || t == g_main_kthread) plat_thread_guest_priority(true);
+#ifdef RT_IOS
+    else plat_thread_guest_priority(false);  // (its class too: performance cores)
+#endif
     if (t == g_main_kthread) { extern void sampler_main_thread(void); sampler_main_thread(); }
     rt_set_fpcr(0);
     if (!setjmp(t->unwind)) {
@@ -390,7 +393,10 @@ static KThread *thread_new(uint64_t entry, uint64_t arg, uint64_t stack_top, int
 }
 
 static void thread_start(KThread *t) {
-    const uint64_t stack = 256ull << 20;  // guest recursion runs on the host stack
+    uint64_t stack = 256ull << 20;  // guest recursion runs on the host stack
+#ifdef RT_IOS
+    stack = 64ull << 20;  // (an iPhone app's address space is 64 GB in all, the game's window aside)
+#endif
     t->started = true;
 #ifdef _WIN32
     // Windows: the stack reserved, committed as it is used (platform/windows.c plat_thread_start_reserved); pthreads

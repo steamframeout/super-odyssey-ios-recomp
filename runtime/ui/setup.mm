@@ -60,6 +60,10 @@ extern "C" {
 #include "../settings.h"
 #include "../updater.h"
 #include "../version.h"
+#ifdef RT_IOS
+#include "../ios/ios_app.h"
+#include "../ios/setup_ios.h"
+#endif
 #ifdef __APPLE__
 void *ui_metal_layer(void);
 void *ui_metal_device(void);
@@ -487,6 +491,9 @@ static bool files_from_folder(const std::string &root, const std::string &src) {
     return true;
 }
 
+#ifdef RT_IOS
+static IosSetupState ios_setup_state(void);
+#endif
 static void *work(void *) {
     std::string root = g_root;
     g_frac = 0;
@@ -507,9 +514,24 @@ static void *work(void *) {
     // keeps one free too - nvn/vulkan/exec.c vk_prepare_main)
     int cores = SDL_GetNumLogicalCPUCores() > 2 ? SDL_GetNumLogicalCPUCores() - 1 : 1, ram_gb = SDL_GetSystemRAM() / 1024;
     GameBuildOpts o = {code_progress, cores < ram_gb - 2 ? cores : ram_gb - 2 > 1 ? ram_gb - 2 : 1};
+#ifdef RT_IOS
+    // (a compile takes up to 1 GB, the recompiler about as much, and iOS ends an app that passes its own limit - without the
+    // increased one, half the phone's memory)
+    {
+        uint64_t lim = ios_memory_limit() ? ios_memory_limit() : plat_total_ram() / 2;
+        int by_mem = (int)(lim >> 30) - 1;
+        cores = SDL_GetNumLogicalCPUCores();
+        o.jobs = by_mem < 1 ? 1 : by_mem < cores ? by_mem : cores;
+    }
+#endif
     char why[512] = "";
     if (!gamebuild_run(root.c_str(), &o, why, sizeof why)) {
         LOG("[setup] game code: %s\n", why);
+#ifdef RT_IOS
+        fail("The game code didn't build", std::string("Close other apps, keep this one open while it works, and try again: what is already "
+             "compiled is kept. If it happens again, send SuperOdysseyRecomp.log (in the Files app, in this app's folder). ") + why);
+        return NULL;
+#endif
         if (strstr(why, "(the zig folder) doesn't run"))  // (#121: a damaged zig.exe - gamebuild.c asks it first)
             fail("The game code builder can't run", "Its compiler (zig\\zig.exe) is probably damaged. Download the "
                  "release again, extract it with Windows' Extract All or 7-Zip, and check that your antivirus didn't "
@@ -528,7 +550,11 @@ static void *work(void *) {
                  "report it with SuperOdysseyRecomp.log.");
         return NULL;
     }
+#ifdef RT_IOS  // (built, but only loadable with JIT or from inside the app: the setup pages see to that)
+    if (!ios_setup_state().built) { fail("Game files incomplete", "Choose your game again."); return NULL; }
+#else
     if (!setup_ready(root.c_str())) { fail("Game files incomplete", "Choose your game again."); return NULL; }
+#endif
 #ifndef __APPLE__
     if (!g_code_only && !g_cli) {  // (the launcher's step has no window or GPU: the game prepares them at its first start)
         // (the release's pipeline seed is unpacked by vk_prepare_install: nvn/vulkan/device.c prep_seed)
@@ -653,6 +679,35 @@ static void start_work(void) {
     if (pthread_create(&th, NULL, work, NULL) == 0) pthread_detach(th);
     else fail("Setup didn't start", "Try again.");
 }
+
+#ifdef RT_IOS
+// ------------------------------------------------------------------ the iPhone's own pages (runtime/ios/wizard.m)
+static IosSetupState ios_setup_state(void) {
+    IosSetupState s = {};
+    s.files = loader_peek_game((g_root + "/exefs/main").c_str()) == GAME_ODYSSEY && data_there(g_root);
+    if (s.files) codemod_scan();
+    s.built = s.files && gamelib_present(g_root.c_str());
+    s.inside = s.files && gamelib_in_app();
+    int st = g_state.load();
+    s.busy = st == ST_BUSY, s.failed = st == ST_FAILED;
+    s.fraction = g_frac.load();
+    pthread_mutex_lock(&g_lock);
+    snprintf(s.step, sizeof s.step, "%s", g_step.c_str());
+    snprintf(s.head, sizeof s.head, "%s", g_fail_head.c_str());
+    snprintf(s.hint, sizeof s.hint, "%s", g_fail_hint.c_str());
+    pthread_mutex_unlock(&g_lock);
+    return s;
+}
+extern "C" void ios_setup_init(const char *root) { g_root = root, g_here = rt_data_root(); }
+extern "C" void ios_setup_get(IosSetupState *out) { *out = ios_setup_state(); }
+extern "C" void ios_setup_begin(const char *game, const char *keys, const char *update) {
+    if (g_state.load() == ST_BUSY) return;
+    g_code_only = !game;
+    g_job_game = game ? game : "", g_job_keys = keys ? keys : "", g_job_update = update ? update : "";
+    start_work();
+}
+extern "C" void ios_setup_find_keys(const char *package, char *out, size_t size) { snprintf(out, size, "%s", find_keys(package).c_str()); }
+#endif
 
 // ------------------------------------------------------------------ the page (render thread, menu.mm)
 enum { DLG_NONE, DLG_GAME_FILE, DLG_GAME_FOLDER, DLG_KEYS, DLG_DEST, DLG_UPDATE };

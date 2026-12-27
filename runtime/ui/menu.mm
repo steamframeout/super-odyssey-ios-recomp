@@ -284,6 +284,10 @@ bool menu_live_picture(float x0, float y0, float x1, float y1) {
     return true;
 }
 static void set_open(bool open);
+#ifdef RT_IOS
+extern "C" void ios_menu_open(void) { set_open(true); }   // (runtime/ios/touch.m: the touch controls' menu button, and its x)
+extern "C" void ios_menu_close(void) { set_open(false); }
+#endif
 extern "C" void menu_test_open(void) {
     set_open(true);
     if (getenv("ODYSSEY_MENU_TAB")) { extern int g_tab_request_ext; g_tab_request_ext = atoi(getenv("ODYSSEY_MENU_TAB")); }
@@ -1404,7 +1408,22 @@ static void tab_display(void) {
         }
     }
 #endif
-#ifndef __APPLE__  // (Vulkan: runtime/hle/odyssey_wide.c)
+#ifdef RT_IOS
+    opt_section("iPhone screen");
+    {
+        static const char *pp[] = {"Automatic", "Whole screen", "Above the controls"};
+        opt_choice("Upright picture", &g_settings.portrait_picture, pp, 3, 0,
+                   "With the phone held upright. Above the controls: the picture at the top, the touch controls below it. Whole "
+                   "screen: the picture everywhere, the controls over it. Automatic: above the touch controls, and the whole "
+                   "screen while a controller is connected. Changes at once, as turning, folding and unfolding the phone does.");
+    }
+    opt_int_slider("Touch controls size", &g_settings.touch_size, 70, 140, 5, 100, "%d%%", "How large the touch controls are.");
+    opt_int_slider("Touch controls opacity", &g_settings.touch_opacity, 10, 100, 5, 55, "%d%%", "How visible the touch controls are over the picture.");
+    opt_toggle("Phone vibration", &g_settings.touch_haptics, true,
+               "The game's vibration in the phone itself, and a light tick when a touch button goes down. Off while a "
+               "controller is connected: it vibrates instead.");
+#endif
+    // (both renderers: runtime/hle/odyssey_wide.c)
     opt_section("Screen shape");
     {
         static const char *asp[] = {"16:9", "Fill window", "16:10", "21:9", "32:9", "4:3"};
@@ -1458,7 +1477,6 @@ static void tab_display(void) {
     opt_toggle("Dynamic resolution", &g_settings.game_dynres, false,
                "On: as on the Switch - the game lowers its resolution when frames take long. Off: always its full "
                "resolution (sharper; needs a fast enough GPU or a higher power limit). Applies at the next start.");
-#endif
 #ifndef __APPLE__
     // Stereoscopic 3D (runtime/hle/odyssey_stereo.c: the scene drawn twice a frame from two cameras; nvn/vulkan/exec.c
     // the two pictures in the window; nvn/vulkan/leiasr.c and leiasr_linux.c the Leia SR weaver)
@@ -1652,11 +1670,7 @@ static void tab_graphics(void) {
     {
         ImGuiIO &io = ImGui::GetIO();
         double dw = io.DisplaySize.x * io.DisplayFramebufferScale.x, dh = io.DisplaySize.y * io.DisplayFramebufferScale.y;
-#ifdef __APPLE__
-        double shape = 1.0;
-#else
         double shape = odyssey_wide_shape();
-#endif
         // (the start page and the configuration program: no game yet - the sizes the game will render at, on the
         // display and in the picture shape it will use (as device.c), not this page's window and 16:9. #161: a 3840 x 1600
         // screen saw 3840 x 2160 here and 3840 x 1600 in the game for the same choice; the configuration program's

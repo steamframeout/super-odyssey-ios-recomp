@@ -5,7 +5,13 @@
 #include "ui/events.h"
 // Metal renderer for the NVN layer: window, textures, command execution, presentation.
 #include <sys/stat.h>
+#include "platform.h"
+#ifdef RT_IOS
+#import <UIKit/UIKit.h>
+#include "ios/ios_app.h"
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #include "output_scale.h"
@@ -561,6 +567,19 @@ static const char *present_src =
     "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {\n"
     "  return float4(t.sample(s, in.uv).rgb, 1.0); }\n";
 
+// The guest heap as one Metal buffer. A phone's GPU may allow less than the most the heap can grow to: then as much as it
+// does - what lies past it is copied for each draw (renderer.m bind_guest), as memory outside the heap is.
+static id<MTLBuffer> wrap_heap(void) {
+    NSUInteger max = dev.maxBufferLength & ~(NSUInteger)0x3fff, len = HEAP_MAX < max ? HEAP_MAX : max;
+    id<MTLBuffer> b = nil;
+    while (!b && len >= (1u << 30)) {
+        b = [dev newBufferWithBytesNoCopy:(void *)HEAP_BASE length:len options:MTLResourceStorageModeShared deallocator:nil];
+        if (!b) len = (len - (128u << 20)) & ~(NSUInteger)0x3fff;
+    }
+    if (b && len < HEAP_MAX) LOG("[metal] the GPU sees %llu of the heap's %llu MB as one buffer\n", (uint64_t)len >> 20, (uint64_t)HEAP_MAX >> 20);
+    return b;
+}
+
 void backend_init(void) {
     while (!atomic_load(&ui_ready)) usleep(1000);
     queue = [dev newCommandQueue];
@@ -577,8 +596,7 @@ void backend_init(void) {
     present_sampler = [dev newSamplerStateWithDescriptor:sd];
     // Wrap the guest heap: memory pools live there, and GPU addresses are guest addresses.
     g_guest_buffer_base = HEAP_BASE;
-    g_guest_buffer = [dev newBufferWithBytesNoCopy:(void *)HEAP_BASE length:HEAP_MAX
-                                           options:MTLResourceStorageModeShared deallocator:nil];
+    g_guest_buffer = wrap_heap();
     if (!g_guest_buffer) FATAL("cannot wrap guest heap in a Metal buffer (max %llu)\n", (uint64_t)dev.maxBufferLength);
     renderer_init(dev);
     if (getenv("ODYSSEY_ASPECT_TEST")) {  // experiment: widen the game's 16:9 aspect constant
@@ -612,8 +630,7 @@ void backend_reset(void) {
 
 void backend_guest_memory_reset(void) {
     if (!queue) return;
-    g_guest_buffer = [dev newBufferWithBytesNoCopy:(void *)HEAP_BASE length:HEAP_MAX
-                                           options:MTLResourceStorageModeShared deallocator:nil];
+    g_guest_buffer = wrap_heap();
     if (!g_guest_buffer) FATAL("cannot wrap guest heap in a Metal buffer\n");
 }
 
@@ -985,13 +1002,34 @@ void backend_present(NvnTexture *t) {
         double gpu_ms = gpu_prev ? (gpu_now - gpu_prev) / 1e6 : -1;
         gpu_prev = gpu_now;
         OutScale os;
-        output_scale(dw, dh, 1.0, SDL_GetTicksNS() / 1e9, gpu_ms, &os);  // (16:9: the wide screen is Vulkan's)
+        // The picture's area of the drawable (all of it; on a phone, what runtime/ios/layout.c gives it) and its shape: as the
+        // Vulkan backend's frame_placement. The game takes a new shape between two of its frames (hle/odyssey_wide.c), so
+        // folding, unfolding and turning the phone - or resizing a window - never restart anything.
+        double ax = 0, ay = 0, aw = dw, ah = dh;
+#ifdef RT_IOS
+        ios_picture_rect(dw, dh, &ax, &ay, &aw, &ah);
+#endif
+        {
+            extern void odyssey_wide_want(float k);
+            extern float odyssey_wide_shape(void);
+            double win = (aw / ah) / (16.0 / 9.0);
+            int a = g_settings.aspect >= 0 && g_settings.aspect < ASPECT_COUNT ? g_settings.aspect : ASPECT_16_9;
+            double k = a == ASPECT_FILL ? (fabs(win - 1.0) > 0.005 ? win : 1.0) : ASPECT_K[a];
+            if (a != ASPECT_FILL && fabs(k / win - 1.0) < 0.03) k = fabs(win - 1.0) > 0.005 ? win : 1.0;
+            odyssey_wide_want((float)k);
+            output_scale(aw, ah, odyssey_wide_shape(), SDL_GetTicksNS() / 1e9, gpu_ms, &os);
+            os.vx += ax, os.vy += ay;
+            extern void input_set_picture(double vx, double vy, double vw, double vh, double dw, double dh);
+            input_set_picture(os.vx, os.vy, os.vw, os.vh, dw, dh);  // (the pointer in the game's menus: hle/input.c)
+        }
         double sx = os.sx, sy = os.sy, vx = os.vx, vy = os.vy, vw = os.vw, vh = os.vh, shape = os.shape;
         bool reshape = shape != 1.0;
         // interiors / dungeons: their 16:9 centre, or the part inside a room wider than one screen
         extern void widescreen_present_crop(uint64_t, double, float *, double *, double *, double *, double *);
         float crop[4];  // uv origin and size
         widescreen_present_crop(total_frames, shape, crop, &vx, &vy, &vw, &vh);
+        extern void renderer_present_crop(float crop[4]);
+        renderer_present_crop(crop);  // (the game's own: in handheld mode the 1280x720 corner of its window texture)
         widescreen_set_factor((float)shape);
         {   // (diagnostics) log output scale / drawable changes
             static double psx, psy, pdw, pdh;
@@ -1144,6 +1182,11 @@ void ui_window_init(void) {
     if (getenv("ODYSSEY_WINDOW")) sscanf(getenv("ODYSSEY_WINDOW"), "%dx%d", &win_w, &win_h);
     // ODYSSEY_HIDDEN=1: never shown (automated test runs render off screen without taking the user's focus)
     SDL_WindowFlags wflags = SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef RT_IOS
+    wflags |= SDL_WINDOW_FULLSCREEN;  // (no status bar; resizable: every way up, and both of iPhone Duo's displays)
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // (dimmed, and two swipes to leave: a thumb's slip doesn't)
+#endif
     if (getenv("ODYSSEY_HIDDEN")) wflags |= SDL_WINDOW_HIDDEN;
     window = SDL_CreateWindow(RT_APP_NAME, win_w, win_h, wflags);
     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
@@ -1156,6 +1199,10 @@ void ui_window_init(void) {
     layer.device = dev;
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = getenv("ODYSSEY_WINDOW_SHOT") ? NO : YES;
+#ifdef RT_IOS
+    layer.maximumDrawableCount = 3;
+    ios_display_attach(window);
+#endif
 }
 
 SDL_Window *ui_window(void) { return window; }
@@ -1171,6 +1218,9 @@ int ui_run(void) {
             beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical
                               reason:@"Game emulation"];
     ui_window_init();
+#ifdef RT_IOS
+    ios_touch_attach(window);
+#endif
     atomic_store(&ui_ready, true);
     for (;;) {
         if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
@@ -1192,8 +1242,21 @@ int ui_run(void) {
         menu_apply_window_requests(window);
         extern void input_mouse_window(SDL_Window *w);
         input_mouse_window(window);  // (the mouse camera: the pointer held while the game has it)
+#ifdef RT_IOS
+        extern bool menu_is_open(void);
+        ios_touch_menu(menu_is_open());
+        // (the layer's own size: during a fold SDL's window size comes a few events later. The next frame is drawn at the
+        // new one, its render targets reallocated at the new scale - tex_backend.)
+        IosScreen is;
+        ios_screen(&is);
+        if (is.w > 0 && (layer.drawableSize.width != is.w || layer.drawableSize.height != is.h)) {
+            LOG("[screen] %d x %d pixels (%.0f x %.0f points)%s\n", is.w, is.h, is.w / is.px, is.h / is.px, is.fold[2] > 0 ? ", partly folded" : "");
+            layer.drawableSize = CGSizeMake(is.w, is.h);
+        }
+#else
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         layer.drawableSize = CGSizeMake(w, h);
+#endif
     }
 }

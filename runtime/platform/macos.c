@@ -1,11 +1,20 @@
-// macOS host layer (runtime/platform.h).
+// macOS host layer (runtime/platform.h), and the iPhone's (RT_IOS): the same kernel, but an app there can't start other
+// programs, and its files are in Documents, where the Files app shows them.
+#include <TargetConditionals.h>
 #include <crt_externs.h>
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#if TARGET_OS_IPHONE  // (its SDK has these functions but refuses the header)
+#include <sys/sysctl.h>
+kern_return_t mach_vm_allocate(vm_map_t, mach_vm_address_t *, mach_vm_size_t, int);
+kern_return_t mach_vm_remap(vm_map_t, mach_vm_address_t *, mach_vm_size_t, mach_vm_offset_t, int, vm_map_t, mach_vm_address_t,
+                            boolean_t, vm_prot_t *, vm_prot_t *, vm_inherit_t);
+#else
 #include <mach/mach_vm.h>
+#endif
 #include <mach/thread_policy.h>
 #include <pthread.h>
 #include <signal.h>
@@ -29,6 +38,19 @@ static char g_log_path[1024];
 static int g_parent_stdout = -1;  // (the stdout this process was given, before it went into the log)
 const char *plat_log_path(void) { return g_log_path; }
 static void log_to_file_without_terminal(void) {
+#ifdef RT_IOS
+    char dir[900], path[1024], old[1100];
+    const char *home = getenv("HOME");
+    snprintf(dir, sizeof dir, "%s/Documents", home && *home ? home : "/tmp");
+    mkdir(dir, 0755);
+    snprintf(path, sizeof path, "%s/%s.log", dir, plat_log_name());
+    snprintf(old, sizeof old, "%s/%s-previous.log", dir, plat_log_name());  // (what the last start said: a crash's)
+    rename(path, old);
+    if (!freopen(path, "w", stderr)) return;
+    snprintf(g_log_path, sizeof g_log_path, "%s", path);
+    fflush(stdout);
+    dup2(STDERR_FILENO, STDOUT_FILENO);
+#else
     if (isatty(STDERR_FILENO)) return;
     char dir[900], path[1024];
     const char *env = getenv("ODYSSEY_DATA_ROOT"), *home = getenv("HOME");
@@ -47,6 +69,7 @@ static void log_to_file_without_terminal(void) {
     g_parent_stdout = dup(STDOUT_FILENO);  // (plat_parent_line: RecompLauncher reads the setup step's lines there)
     dup2(STDERR_FILENO, STDOUT_FILENO);
     setenv("ODYSSEY_LOG_APPEND", "1", 1);
+#endif
 }
 
 void plat_parent_line(const char *line) {
@@ -230,7 +253,14 @@ void plat_thread_realtime(uint64_t period_ns) {
 }
 int plat_thread_boost_begin(void) { return 0; }  // (see platform.h)
 void plat_thread_boost_end(int old) { (void)old; }
-void plat_thread_guest_priority(bool high) { (void)high; }
+void plat_thread_guest_priority(bool high) {
+#ifdef RT_IOS
+    // A thread without a class may be put on the efficiency cores: the game's all belong on the performance ones.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, high ? 0 : -1);
+#else
+    (void)high;
+#endif
+}
 
 bool plat_is_steam_deck(void) { return false; }
 
@@ -240,22 +270,48 @@ bool plat_exe_path(char *buf, size_t size) {
 }
 
 void plat_exec(char *const argv[]) {
+#ifdef RT_IOS
+    (void)argv;
+    fprintf(stderr, "[plat] the app has to be opened again\n");
+    exit(0);
+#endif
     if (argv) { execv(argv[0], argv); return; }
     char path[4096];
     if (plat_exe_path(path, sizeof path)) execv(path, *_NSGetArgv());
 }
 
 const char *plat_symbol(uint64_t pc, uint64_t *offset) {
+#ifdef RT_IOS
+    extern const char *gamelib_jit_symbol(uint64_t pc, uint64_t *offset);  // (gamelib.c: game code loaded with JIT)
+    const char *j = gamelib_jit_symbol(pc, offset);
+    if (j) return j;
+#endif
     Dl_info di = {0};
     if (!dladdr((void *)(uintptr_t)pc, &di) || !di.dli_sname) return NULL;
     if (offset) *offset = pc - (uint64_t)(uintptr_t)di.dli_saddr;
     return di.dli_sname;
 }
 
+#ifdef RT_IOS
+static bool vm_info(task_vm_info_data_t *vi) {
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    memset(vi, 0, sizeof *vi);
+    return task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)vi, &n) == KERN_SUCCESS;
+}
+uint64_t plat_process_cpu_ns(void) { return clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID); }
+uint64_t plat_private_bytes(void) { task_vm_info_data_t vi; return vm_info(&vi) ? vi.phys_footprint : 0; }  // (what iOS counts)
+uint64_t plat_resident_bytes(void) { task_vm_info_data_t vi; return vm_info(&vi) ? vi.phys_footprint : 0; }
+uint64_t plat_total_ram(void) {
+    uint64_t v = 0;
+    size_t n = sizeof v;
+    return sysctlbyname("hw.memsize", &v, &n, NULL, 0) == 0 ? v : 0;
+}
+#else
 uint64_t plat_process_cpu_ns(void) { return 0; }
 uint64_t plat_private_bytes(void) { return 0; }
 uint64_t plat_resident_bytes(void) { return 0; }
 uint64_t plat_total_ram(void) { return 0; }
+#endif
 uint64_t plat_guest_bytes(void) { return 0; }
 uint64_t plat_heap_bytes(void) { return 0; }
 void plat_heap_histogram(void) {}
@@ -309,9 +365,10 @@ void plat_crash_handler_install(void) {
     sigaction(SIGABRT, &sa, NULL);
 }
 
+#include <ftw.h>
+#ifndef RT_IOS  // (an iPhone app has no child processes: runtime/ios/toolproc.c runs the game code tools as threads)
 // ---- child processes
 #include <fcntl.h>
-#include <ftw.h>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char **environ;
@@ -345,6 +402,8 @@ int plat_proc_wait(PlatProc p, bool block) {
     if (r < 0) return 255;
     return WIFEXITED(st) ? WEXITSTATUS(st) : 255;
 }
+
+#endif
 
 static int rm_entry(const char *path, const struct stat *sb, int flag, struct FTW *ftw) {
     (void)sb, (void)flag, (void)ftw;

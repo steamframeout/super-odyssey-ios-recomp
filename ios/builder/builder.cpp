@@ -182,7 +182,11 @@ extern "C" int odb_link(int argc, const char *const *argv, const char *log) {
     std::vector<const char *> args = {"ld64.lld", "-arch", "arm64", "-platform_version", "ios", "17.0", "27.1", "-dylib",
                                       "-undefined", "dynamic_lookup", "-no_fixup_chains", "-adhoc_codesign", "-dead_strip", "-install_name",
                                       "@rpath/odyssey_game.dylib", sys.c_str()};
-    for (int i = 1; i < argc; i++) args.push_back(argv[i]);
+    // (runtime/gamebuild.c's command line is a compiler driver's: the output, the response file and the objects are the linker's)
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-o") && i + 1 < argc) args.push_back(argv[i]), args.push_back(argv[++i]);
+        else if (argv[i][0] != '-') args.push_back(argv[i]);
+    }
     bool ok = lld::macho::link(args, out, out, false, false);
     lld::CommonLinkerContext::destroy();
     return ok ? 0 : 1;

@@ -19,6 +19,12 @@
 #include "ui/setup.h"
 #include "updater.h"
 
+#ifdef RT_IOS
+#include <SDL3/SDL_main.h>  // (UIKit starts the app; SDL calls main from there)
+#include "ios/ios_app.h"
+bool g_ios_guest_ok;
+#endif
+
 const char *g_romfs_dir;
 
 #ifndef __APPLE__
@@ -87,6 +93,10 @@ static void rtld_init_main(Cpu *c) {
 // regions at random addresses in the same window; on a collision, re-exec for a fresh layout.
 // (macOS also reserves the code mod's rtld slot below the window there, at a free place of its own: rt.h RTLD_BASE.)
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
+#ifdef RT_IOS
+    g_ios_guest_ok = plat_reserve_guest_space(GUEST_RESERVE_LO, GUEST_HI);
+    return;  // (an app can't start itself again; ui/setup.mm asks g_ios_guest_ok before anything else)
+#endif
     if (plat_reserve_guest_space(GUEST_RESERVE_LO, GUEST_HI)) return;
     const char *tries = getenv("ODYSSEY_REEXEC");
     int n = tries ? atoi(tries) : 0;
@@ -468,8 +478,13 @@ int main(int argc, char **argv) {
     // The game files: Super Mario Odyssey 1.0.0 (README). Not set up yet (first start), or no game code built for this
     // version of the app (an update): the setup page (runtime/ui/setup.mm) - the player's own files copied in, the game
     // code recompiled here. A source checkout has extracted/ and build/odyssey_game.* already.
+#ifdef RT_IOS
+    if (!ios_setup(root)) return 0;  // (runtime/ios/wizard.m: memory, JIT, the game files, the game code - then Play)
+#else
     if (!setup_ready(root) && !setup_run(root)) { ui_exit_if_open(); return 0; }
-    if (!config_run()) { ui_exit_if_open(); return 0; }  // (the configuration page: settings, then Play or Exit - runtime/ui/setup.mm)
+    if (!config_run()) { ui_exit_if_open(); return 0; }
+#endif
+     // (the configuration page: settings, then Play or Exit - runtime/ui/setup.mm)
     // (a source checkout: the RomFS image made from extracted/romfs first if it isn't there yet, as --build-romfs)
     {
         char dir[1100], out[1100], why[256];

@@ -26,6 +26,11 @@
 #ifndef GAMELIB_SHARED
 #define GAMELIB_SHARED "-shared"
 #endif
+#ifdef RT_IOS
+#define TOOLS_OURS(t) 1  // (a compiler that came with the app: what is done for zig's clang is done for it too)
+#else
+#define TOOLS_OURS(t) ((t)->zig)
+#endif
 
 #ifdef _WIN32
 #define SEP "\\"
@@ -146,6 +151,20 @@ static bool file_exists(const char *p) {
 
 static bool find_tools(Tools *t) {
     memset(t, 0, sizeof *t);
+#ifdef RT_IOS  // the tools are inside the app (runtime/ios/toolproc.c): only their names, and the files they read
+    extern bool ios_builder_there(void);
+    snprintf(t->gen, sizeof t->gen, "odysseygen");
+    snprintf(t->cc, sizeof t->cc, "clang");
+    char gl[1100];
+    if (!ios_builder_there() || !rt_resource("gamelib-src/cpu.h", NULL, gl, sizeof gl)) return false;
+    *strrchr(gl, '/') = 0;
+    snprintf(t->inc, sizeof t->inc, "%s", gl);
+    snprintf(t->entry, sizeof t->entry, "%s/gamelib_entry.c", gl);
+    snprintf(t->hle, sizeof t->hle, "%s/hle_symbols.txt", gl);
+    snprintf(t->hot, sizeof t->hot, "%s/hot_functions.txt", gl);
+    snprintf(t->hlefuncs, sizeof t->hlefuncs, "%s/hle_funcs.txt", gl);
+    return true;
+#endif
     // The generator: Windows releases ship Python's own signed embeddable interpreter with tools/gen.py and its packages
     // (odysseygen/python.exe; tools/pyembed.py) - the PyInstaller-built odysseygen.exe was taken for a trojan by
     // Windows Defender's machine-learning check (Trojan:Win32/Bearfoos.B!ml, 2026-11-02) and removed; Linux and macOS
@@ -658,7 +677,7 @@ static bool hash2_file(uint64_t h[2], const char *path) {
 }
 // what every object depends on besides its own file and command: the compiler (its version) and the headers
 static void cache_init(const Tools *t, const char *game_dir, const char *work) {
-    g_cache_on = t->zig && !getenv("ODYSSEY_GAME_NO_CACHE");
+    g_cache_on = TOOLS_OURS(t) && !getenv("ODYSSEY_GAME_NO_CACHE");
     snprintf(g_cache, sizeof g_cache, "%s" SEP ".gamecache", game_dir);
     snprintf(g_cache_new, sizeof g_cache_new, "%s" SEP ".gamecache.new", game_dir);
     rt_remove_game_file(game_dir, ".gamecache.new");  // (a build that stopped half-way)
@@ -735,7 +754,7 @@ static void compile_args(const Tools *t, const Unit *u, Args *out) {
     // ODYSSEY_GAME_SLOW_FLAGS=1: without the two (tests).
     static int slow_flags = -1;
     if (slow_flags < 0) slow_flags = getenv("ODYSSEY_GAME_SLOW_FLAGS") != NULL;
-    if (t->zig && u->generated && u->longest > 3000 && !u->cold) {
+    if (TOOLS_OURS(t) && u->generated && u->longest > 3000 && !u->cold) {
         add(&a, "-mllvm"), add(&a, "-disable-licm-promotion");
         if (!slow_flags) add(&a, "-mllvm"), add(&a, "-join-globalcopies=false"), add(&a, "-fno-slp-vectorize");
     }
@@ -920,7 +939,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     } else {
         LOG("[gamebuild] %s is this build's: kept (only the code mod's library is built)\n", GAMELIB_NAME);
     }
-    if (t.zig) {
+    if (TOOLS_OURS(&t)) {
         // (#121) The compiler runs at all: a damaged zig.exe (a 190 MB file a download or an unpacking tool cut short,
         // or an antivirus changed) stopped with an illegal instruction on every file, and the setup said only "The game
         // code didn't build" - the release's own zig.exe is the official 0.17.0 one, byte for byte. Asked once

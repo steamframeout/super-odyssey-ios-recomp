@@ -5,6 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#define RT_IOS 1  // iPhone / iPad (docs/ios.md): platform/macos.c and the Metal renderer, with runtime/ios/
+#endif
+#endif
 #ifdef _WIN32
 #include "platform/win_compat.h"
 #elif defined(__linux__)
@@ -32,6 +38,11 @@ bool plat_extend_guest(uint64_t lo, uint64_t hi, uint64_t new_hi);
 // The code mod's rtld slot (rt.h RTLD_BASE, 16 MB): the base platform/macos.c's reservation found below the game - 0 when
 // there was no free place this boot (the code mod doesn't run then). A constant on Linux and Windows.
 uint64_t rt_rtld_base(void);
+#endif
+#ifdef RT_IOS
+// iPhone: whether the guest window could be had at start-up. Not without the Extended Virtual Addressing entitlement: the
+// app then only shows its setup page, which says how to get it (runtime/ios/wizard.m).
+extern bool g_ios_guest_ok;
 #endif
 // Make sure [addr, addr+size) inside the guest window is backed (before the OS itself writes there, e.g.
 // file reads); a no-op where the whole window is backed from the start.

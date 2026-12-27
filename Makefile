@@ -15,6 +15,18 @@ endif
 # differs per arch (AArch64 hosts run the guest's FP/SIMD as inline asm, others use the portable C of simd.h), so a
 # cross build has its own generated-<arch>/ and build/<arch>/; SYSROOT is the target's root filesystem (headers, libs).
 GEN      ?= generated
+# iPhone / iPad (docs/ios.md): `make IOS=1` on a Mac with Xcode 27.1 or later, after tools/ios/deps.sh libs: the macOS port's
+# sources and runtime/ios/, cross-compiled. IOS=sim: for the simulator. (The app's own IPA: tools/ios/package.sh.)
+ifdef IOS
+IOS_MIN  ?= 17.0
+IOS_SDK  := $(if $(filter sim,$(IOS)),iphonesimulator,iphoneos)
+IOS_ROOT := $(shell xcrun --sdk $(IOS_SDK) --show-sdk-path)
+CROSS    := -target arm64-apple-ios$(IOS_MIN)$(if $(filter sim,$(IOS)),-simulator) -isysroot $(IOS_ROOT)
+B        ?= build/ios$(if $(filter sim,$(IOS)),-sim)/app
+DEPS     ?= build/ios$(if $(filter sim,$(IOS)),-sim)/deps
+IOS_SWIFTLIB := $(shell dirname "$$(xcrun --find swiftc)")/../lib/swift/$(IOS_SDK)
+IOS_ARCH := $(if $(filter sim,$(IOS)),,-mcpu=apple-a14)
+endif
 ifeq ($(PLATFORM),linux)
 HOSTARCH := $(patsubst arm64,aarch64,$(shell uname -m))
 ARCH     ?= $(HOSTARCH)
@@ -137,6 +149,18 @@ UIFLAGS  := -fobjc-arc
 GAMELIB  := $(B)/odyssey_game.dylib
 GAMELIB_LDFLAGS := -dynamiclib -undefined dynamic_lookup  # (the runtime functions it calls: the app's own)
 GAMELIB_SHARED := -shared -Wl,-undefined,dynamic_lookup  # (the same, for the setup page's build: runtime/gamebuild.c)
+ifdef IOS
+RT_SRC   += $(wildcard runtime/ios/*.c)
+BACKEND_SRC += $(wildcard runtime/ios/*.m)
+BACKEND_OBJ := $(patsubst runtime/%.m,$(B)/rt/%.o,$(BACKEND_SRC)) $(B)/rt/ios/fold.o
+OSFLAGS  := $(IOS_ARCH)
+# -export_dynamic: the game code calls the runtime's functions by name (the app's own, as on the Mac)
+LDFLAGS  := $(DEPS)/lib/libSDL3.a $(DEPS)/lib/libavformat.a $(DEPS)/lib/libavcodec.a $(DEPS)/lib/libswscale.a $(DEPS)/lib/libavutil.a \
+            -L$(IOS_ROOT)/usr/lib/swift -L$(IOS_SWIFTLIB) -Wl,-rpath,/usr/lib/swift \
+            -lz -liconv -lobjc -Wl,-export_dynamic -Wl,-rpath,@executable_path/Frameworks \
+            $(foreach f,CoreFoundation Foundation UIKit Metal MetalFX QuartzCore ImageIO CoreGraphics UniformTypeIdentifiers CoreHaptics \
+              CoreMotion GameController AVFoundation AudioToolbox CoreAudio CoreVideo CoreMedia CoreBluetooth OpenGLES,-framework $(f))
+endif
 else ifeq ($(PLATFORM),linux)
 EXE      := $(B)/SuperOdysseyRecomp
 DEPINC   := $(if $(DEPS),-I$(DEPS)/include)
@@ -211,7 +235,7 @@ RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 # in the builder's user folder: written as /msys64 instead; tools/dist_check_paths.sh checks the release)
 PREFIX_MAP := $(if $(filter windows,$(PLATFORM)),-ffile-prefix-map=$(shell cygpath -m / 2>/dev/null)=/msys64)
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(PREFIX_MAP)
-CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(PREFIX_MAP)
+CXXFLAGS := -O2 -g -std=c++17 $(if $(IOS),$(IOS_ARCH)) -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(PREFIX_MAP)
 
 all: $(EXE) $(if $(strip $(GEN_SRC)),$(GAMELIB))  # (strip: with no game code yet GEN_SRC is " ", which $(if) counts as set)
 
@@ -280,6 +304,10 @@ $(B)/rt/nvn/vulkan/leiasr.o: RTFLAGS += -fms-extensions
 $(B)/rt/%.o: runtime/%.cpp $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(OSFLAGS) -c $< -o $@
+
+$(B)/rt/%.o: runtime/%.swift
+	@mkdir -p $(dir $@)
+	xcrun --sdk $(IOS_SDK) swiftc -parse-as-library -O -target arm64-apple-ios$(IOS_MIN)$(if $(filter sim,$(IOS)),-simulator) -module-name OdysseyFold -emit-object -o $@ $<
 
 $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 	@mkdir -p $(dir $@)
@@ -897,3 +925,28 @@ $(TEMPORAL_SCALE_TEST): tests/temporal_scale_test.c runtime/nvn/vulkan/temporal_
 .PHONY: test-temporal-scale
 test-temporal-scale: $(TEMPORAL_SCALE_TEST)
 	$(TEMPORAL_SCALE_TEST)
+
+# The phone's compiler, linker and recompiler as one framework (ios/builder/), from tools/ios/deps.sh llvm and python
+ifdef IOS
+ODB      := $(dir $(B:%/=%))OdysseyBuilder.framework
+ODB_LLVM := $(dir $(B:%/=%))llvm
+ODB_PY   := $(dir $(B:%/=%))python
+.PHONY: ios-builder
+ios-builder:
+	@mkdir -p $(ODB) $(B)/builder
+	$(CXX) -std=c++17 -O2 -fno-rtti -fvisibility=hidden -fvisibility-inlines-hidden $(IOS_ARCH) -I$(ODB_LLVM)/include -I$(ODB_PY)/include \
+	    -c ios/builder/builder.cpp -o $(B)/builder/builder.o
+	$(CXX) -dynamiclib -install_name @rpath/OdysseyBuilder.framework/OdysseyBuilder -Wl,-dead_strip '-Wl,-exported_symbol,_odb_*' \
+	    -o $(ODB)/OdysseyBuilder $(B)/builder/builder.o $(ODB_LLVM)/lib/libodyssey_llvm.a $(wildcard $(ODB_PY)/lib/*.a) \
+	    -framework CoreFoundation -framework UIKit -lobjc
+	xcrun strip -x $(ODB)/OdysseyBuilder
+	cp ios/builder/Info.plist $(ODB)/Info.plist
+	ls -lh $(ODB)
+endif
+
+# runtime/ios/layout.c on every screen (no phone, no Mac needed)
+.PHONY: test-ios-layout
+test-ios-layout:
+	@mkdir -p $(B)
+	$(CC) -O1 -Wall -Iruntime -o $(B)/test_ios_layout tests/ios_layout_test.c runtime/ios/layout.c -lm
+	$(B)/test_ios_layout

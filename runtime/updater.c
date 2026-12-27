@@ -115,6 +115,10 @@ extern char **environ;
 static int curl_transfer(const char *url, const char *out, bool api, uint64_t total, uint64_t limit,
                          DownloadProgress progress, void *ctx) {
     if (strncmp(url, "https://", 8)) return -1;
+#ifdef RT_IOS  // (no curl to start; the app is updated by the sideloading app that installed it)
+    (void)out, (void)api, (void)total, (void)limit, (void)progress, (void)ctx;
+    return -1;
+#endif
     int pfd[2];
     if (pipe(pfd)) return -1;
     const char *argv[32];

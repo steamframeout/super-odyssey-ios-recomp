@@ -19,6 +19,16 @@
 #include "paths.h"
 #include "rt.h"
 
+#ifdef RT_IOS
+#include "ios/ios_app.h"
+#include "ios/machojit.h"
+// iPhone: a library inside the app was signed with it and loads as anywhere (its folder is Frameworks/, and what isn't
+// code can't be there: the .id file is at the app's top). One the phone just built is loaded with JIT.
+static MachoJit *g_jit;
+static bool in_app(const char *lib) { return strstr(lib, ".app/") != NULL && !strstr(lib, "/extracted/"); }
+const char *gamelib_jit_symbol(uint64_t pc, uint64_t *offset) { return g_jit ? machojit_symbol_at(g_jit, pc, offset) : NULL; }
+#endif
+
 static const GameLibTables *g_tables;
 static char g_error[256];
 
@@ -106,6 +116,9 @@ static bool id_same(const char *id) {
 static bool id_matches(const char *lib) {
     char path[1100], id[128] = {0};
     snprintf(path, sizeof path, "%s.id", lib);
+#ifdef RT_IOS
+    if (in_app(lib) && !rt_resource(GAMELIB_NAME ".id", NULL, path, sizeof path)) return false;
+#endif
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     size_t n = fread(id, 1, sizeof id - 1, f);
@@ -149,6 +162,11 @@ static int candidates(const char *game_dir, char out[3][1100]) {
     const char *env = getenv("ODYSSEY_GAME_LIB");
     if (env && *env) snprintf(out[n++], 1100, "%s", env);
     char exe_side[1024];
+#ifdef RT_IOS
+    if (rt_resource("Frameworks/" GAMELIB_NAME, NULL, exe_side, sizeof exe_side) && exists(exe_side))
+        snprintf(out[n++], 1100, "%s", exe_side);
+    else
+#endif
     if (rt_resource(GAMELIB_NAME, NULL, exe_side, sizeof exe_side) && exists(exe_side))
         snprintf(out[n++], 1100, "%s", exe_side);
     if (game_dir) snprintf(out[n++], 1100, "%s/%s", game_dir, GAMELIB_NAME);
@@ -234,15 +252,37 @@ bool gamelib_present(const char *game_dir) {
     return false;
 }
 
+#ifdef RT_IOS
+bool gamelib_in_app(void) {  // (the library to load is the signed one in the app: no JIT needed)
+    char c[3][1100];
+    int n = candidates(NULL, c);
+    for (int i = 0; i < n; i++) if (in_app(c[i]) && exists(c[i]) && id_matches(c[i]) && lib_file_ok(c[i])) return true;
+    return false;
+}
+#endif
+
 static const GameLibTables *open_lib(const char *path, bool modded) {
 #ifdef _WIN32
     HMODULE h = LoadLibraryA(path);
     if (!h) { snprintf(g_error, sizeof g_error, "can't load %s (error %lu)", path, GetLastError()); return NULL; }
     GameLibEntry entry = (GameLibEntry)(void *)GetProcAddress(h, GAMELIB_ENTRY);
 #else
-    void *h = dlopen(path, RTLD_LAZY | RTLD_LOCAL);
-    if (!h) { snprintf(g_error, sizeof g_error, "%s", dlerror()); return NULL; }
-    GameLibEntry entry = (GameLibEntry)dlsym(h, GAMELIB_ENTRY);
+    GameLibEntry entry;
+#ifdef RT_IOS
+    if (!in_app(path)) {
+        char why[200];
+        uint64_t t0 = plat_now_ns();
+        g_jit = machojit_load(path, &machojit_ios, why, sizeof why);
+        if (!g_jit) { snprintf(g_error, sizeof g_error, "the game code can't be loaded: %s", why); return NULL; }
+        LOG("[gamelib] loaded with JIT in %llu ms\n", (unsigned long long)((plat_now_ns() - t0) / 1000000));
+        entry = (GameLibEntry)machojit_symbol(g_jit, GAMELIB_ENTRY);
+    } else
+#endif
+    {
+        void *h = dlopen(path, RTLD_LAZY | RTLD_LOCAL);
+        if (!h) { snprintf(g_error, sizeof g_error, "%s", dlerror()); return NULL; }
+        entry = (GameLibEntry)dlsym(h, GAMELIB_ENTRY);
+    }
 #endif
     if (!entry) { snprintf(g_error, sizeof g_error, "%s: not game code", path); return NULL; }
     const GameLibTables *t = entry();

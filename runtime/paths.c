@@ -133,6 +133,10 @@ bool rt_launcher_data_root(char *root, size_t n) {
     // (the chosen folder only while it is there: an external drive not plugged in leaves the usual folder, rather than
     // an empty folder made under /Volumes)
     const char *home = getenv("HOME");
+#ifdef RT_IOS  // the app's folder in the Files app
+    if (1) snprintf(root, n, "%s/Documents", home && *home ? home : "/tmp");
+    else
+#endif
     if (named[0] && is_dir(named)) snprintf(root, n, "%s", named);
     else snprintf(root, n, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");
 #endif

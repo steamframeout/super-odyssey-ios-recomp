@@ -50,7 +50,8 @@ float odyssey_wide(void) { return layout_k(g_wide); }
 // (renderer) the image's aspect / 16:9
 float odyssey_wide_shape(void) { return g_wide; }
 
-void odyssey_wide_want(float k) { g_want = k >= 0.5f && k < 8.0f ? k : 1.0f; }
+// (a phone stood up: 0.39 on iPhone Duo, 0.26 on the tall ones)
+void odyssey_wide_want(float k) { g_want = k >= 0.2f && k < 8.0f ? k : 1.0f; }
 
 static float *di_x(uint64_t di, int i) { return (float *)(uintptr_t)(di + 0x10 + 16 * i); }
 static float *di_y(uint64_t di, int i) { return (float *)(uintptr_t)(di + 0x14 + 16 * i); }

@@ -152,6 +152,12 @@ static int draw_heart;                  // ... a HUD / file select heart's: hear
 static bool draw_item_cursor;           // a fragment texture is the Items page's cursor brackets
 #define RSCALE_BUFFER_INDEX 18
 
+// Between CMD_UI_MARK 1 and 0 the game's layouts are drawn; ui_anchored: the one drawn, when it is anchored to the screen
+static bool ui_mark;
+static uint64_t ui_anchored;
+extern uint64_t renderer_present_count(void);
+#include "hud_wide.h"
+
 static int debug_pass_no;
 static void end_pass(void) {
     if (enc) {
@@ -663,7 +669,7 @@ static void ring_reset(void) { ring_off = 0; }
 
 // Bind guest memory [addr, addr+size) as a buffer: zero-copy inside the heap, copied otherwise.
 static void bind_guest(id<MTLRenderCommandEncoder> e, bool vertex_stage, uint64_t addr, uint64_t size, int index) {
-    if (addr >= HEAP_BASE && addr + size <= HEAP_BASE + HEAP_MAX && (addr & 3) == 0) {
+    if (addr >= HEAP_BASE && addr + size <= HEAP_BASE + g_guest_buffer.length && (addr & 3) == 0) {
         if (vertex_stage) [e setVertexBuffer:g_guest_buffer offset:addr - HEAP_BASE atIndex:index];
         else [e setFragmentBuffer:g_guest_buffer offset:addr - HEAP_BASE atIndex:index];
         return;
@@ -2017,9 +2023,40 @@ static void draw(CmdRec *r, bool indexed) {
     {   // camera-attached effects sized for 16:9 are widened with the view (runtime/hle/widescreen.c)
         extern float widescreen_effect_stretch(uint64_t fs_hash);
         float k = widescreen_effect_stretch(g_cur_fs_hash);
-        double vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx;
+        // The HUD in a wider or a narrower picture than 16:9, as in vulkan/exec.c draw_ (which says why for each step): a
+        // pane that covers the screen covers all of it again, a band along its top or bottom reaches the edge, and the
+        // HUD's own layouts go to the picture's edges.
+        float ky = 1.0f;
+        bool tall = false, uneven = pass_sx > pass_sy * 1.01f || pass_sy > pass_sx * 1.01f;
+        int band = 0;
+        extern bool odyssey_map_open(void);
+        if (uneven && !odyssey_map_open() && ui2d_covers_screen((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, &tall)) {
+            if (pass_sx > pass_sy) k = pass_sx / pass_sy;
+            else if (tall) ky = pass_sy / pass_sx;
+            else if (ui2d_ylo <= -359.0f && ui2d_yhi < 200.0f) band = 1;
+            else if (ui2d_yhi >= 359.0f && ui2d_ylo > -200.0f) band = 2;
+        }
+        if (ui_mark && uneven) {
+            float q = pass_sx / pass_sy, up = 0, shift = hud_edge_shift(q, &up);
+            int pw, ph;
+            pass_size(&pw, &ph);
+            if (shift != 0 && k <= 1.0f) vp_ox += shift * pw / (1280.0f * q);
+            if (up != 0 && ky <= 1.0f && !band) vp_oy -= up * ph * q / 720.0f;
+        }
+        float vx = vp[0] * vp_sx + vp_ox, vw = vp[2] * vp_sx, vy = vp[1] * vp_sy + vp_oy, vh = vp[3] * vp_sy;
         if (k > 1.0f) { vx -= vw * (k - 1) / 2; vw *= k; }
-        [enc setViewport:(MTLViewport){vx, vp[1] * vp_sy + vp_oy, vw, vp[3] * vp_sy, zn, zf}];
+        if (ky > 1.0f) { vy -= vh * (ky - 1) / 2; vh *= ky; }
+        if (band) {
+            float q = pass_sx / pass_sy;
+            if (band == 1) {
+                float a = 0.5f - q * ui2d_yhi / 720.0f, b = 0.5f + q / 2;
+                if (b - a > 0.01f) { float nh = vh * (1 - a) / (b - a); vy += vh * a - nh * a; vh = nh; }
+            } else {
+                float c = 0.5f - q * ui2d_ylo / 720.0f, a = 0.5f - q / 2;
+                if (c - a > 0.01f) { float nh = vh * c / (c - a); vy -= nh * a; vh = nh; }
+            }
+        }
+        [enc setViewport:(MTLViewport){vx, vy, vw, vh, zn, zf}];
     }
     apply_scissor();
     if (pr->fi->uses_rscale) {  // [0] = render target scale, [1 + i] = scale of texture i
@@ -2140,7 +2177,7 @@ static void draw(CmdRec *r, bool indexed) {
             uint32_t isz = itype == 1 ? 2 : 4;
             id<MTLBuffer> ib;
             uint64_t ioff;
-            if (iaddr >= HEAP_BASE && iaddr + (uint64_t)count * isz <= HEAP_BASE + HEAP_MAX && (iaddr % isz) == 0) {
+            if (iaddr >= HEAP_BASE && iaddr + (uint64_t)count * isz <= HEAP_BASE + g_guest_buffer.length && (iaddr % isz) == 0) {
                 ib = g_guest_buffer; ioff = iaddr - HEAP_BASE;
             } else {
                 ioff = ring_alloc((void *)(uintptr_t)iaddr, (uint64_t)count * isz); ib = ring;
@@ -2484,6 +2521,7 @@ static void exec_list(uint64_t handle, int depth) {
             for (uint64_t i = 0; i < r->x[0] && depth < 8; i++) exec_list(h[i], depth + 1);
             break;
         }
+        case CMD_UI_MARK: ui_mark = r->x[0] != 0; ui_anchored = r->x[1]; break;
         case CMD_BIND_PROGRAM: st.program = (NvnProgram *)(uintptr_t)r->x[0]; break;
         case CMD_BIND_BLEND: { uint8_t *b = x; memcpy(st.blend[b[0] & 7], b, 8); break; }
         case CMD_BIND_CHANNEL_MASK: memcpy(&st.channel_mask, x, 4); break;

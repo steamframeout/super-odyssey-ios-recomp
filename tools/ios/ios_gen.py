@@ -8,6 +8,8 @@ import sys
 log = open(sys.argv[1], 'w', buffering=1)
 sys.stdout = sys.stderr = log
 del sys.argv[1]
+if '--simd' not in sys.argv:  # (gen.py goes by platform.machine(), a device name like iPhone19,1 here)
+    sys.argv += ['--simd', 'asm']
 
 import gen  # noqa: E402
 

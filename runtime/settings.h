@@ -102,6 +102,9 @@ typedef struct {
     int hud_edges;          // pictures wider than 16:9: 1 the HUD at the picture's edges (default), 0 in a centred 16:9 box
     bool snapshot_clean;    // Snapshot Mode without its white frame and button guide (runtime/hle/odyssey_120.c layout_draw)
     bool tutorial_videos;   // the game's lower-right tutorial video popups (PlayGuideMovie layouts, #335)
+    int portrait_picture;   // iPhone: PORTRAIT_* (ios/layout.h) - a phone held upright: 0 auto, 1 the whole screen, 2 above the controls
+    int touch_size, touch_opacity;  // iPhone: the touch controls, percent (70-140; 10-100)
+    bool touch_haptics;     // iPhone: a tick under the finger, and the game's vibration on the phone itself
     int narrow_full;        // pictures narrower than 16:9 (16:10, 4:3): 0 the 16:9 view's height, sides cut (default),
                             // 1 its full width, taller (runtime/hle/odyssey_wide.c, #112)
     int temporal_backend, fsr3_mode, fsr3_sharpness, fsr3_cas_sharpness;
