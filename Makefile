@@ -938,7 +938,7 @@ ios-builder:
 	    -c ios/builder/builder.cpp -o $(B)/builder/builder.o
 	$(CXX) -dynamiclib -install_name @rpath/OdysseyBuilder.framework/OdysseyBuilder -Wl,-dead_strip '-Wl,-exported_symbol,_odb_*' \
 	    -o $(ODB)/OdysseyBuilder $(B)/builder/builder.o $(ODB_LLVM)/lib/libodyssey_llvm.a $(wildcard $(ODB_PY)/lib/*.a) \
-	    -framework CoreFoundation -framework UIKit -lobjc
+	    -framework CoreFoundation -framework UIKit -lobjc -lz
 	xcrun strip -x $(ODB)/OdysseyBuilder
 	cp ios/builder/Info.plist $(ODB)/Info.plist
 	ls -lh $(ODB)
