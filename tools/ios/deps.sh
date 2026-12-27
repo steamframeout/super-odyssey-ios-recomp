@@ -60,10 +60,16 @@ python() {
     [ -d "$bin" ] || bin=$PWD/iOS/Resources/bin
     local host=arm64-apple-ios$IOS_MIN
     [ "$SDK" = iphonesimulator ] && host=$host-simulator
+    local off=() m  # (modules that need other libraries, or system parts an app hasn't: the recompiler uses none)
+    for m in _ctypes _ssl _hashlib _curses _curses_panel _lzma _bz2 _zstd _dbm _gdbm _tkinter readline _uuid _sqlite3 _scproxy \
+             _remote_debugging _elementtree pyexpat _decimal syslog resource grp termios fcntl _multiprocessing _posixshmem \
+             _interpreters _interpchannels _interpqueues _lsprof _asyncio _socket select mmap zlib; do
+        off+=("py_cv_module_$m=n/a")
+    done
     export PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
     MODULE_BUILDTYPE=static ./configure --host="$host" --build=arm64-apple-darwin --with-build-python="$host_py" \
         --disable-test-modules --without-ensurepip --without-doc-strings --disable-shared \
-        ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no > configure.log 2>&1 || { tail -40 configure.log; tail -80 config.log; exit 1; }
+        ac_cv_file__dev_ptmx=no ac_cv_file__dev_ptc=no "${off[@]}" > configure.log 2>&1 || { tail -40 configure.log; tail -80 config.log; exit 1; }
     make -j"$JOBS" libpython3.14.a > make.log 2>&1 || { tail -80 make.log; exit 1; }
     rm -rf "$OUT/python" && mkdir -p "$OUT/python/lib" "$OUT/python/include"
     cp libpython3.14.a "$OUT/python/lib/"
