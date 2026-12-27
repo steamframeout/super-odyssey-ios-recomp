@@ -1,0 +1,12 @@
+name: t
+on: {push: {branches: [ios-t]}}
+jobs:
+  python:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: ls -d /Applications/Xcode*; sysctl hw.ncpu hw.memsize; xcodebuild -version
+      - run: brew install --quiet cmake ninja python@3.14 || true; tools/ios/deps.sh python
+      - uses: actions/upload-artifact@v4
+        with: {name: ios-python, path: build/ios/python}
