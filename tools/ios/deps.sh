@@ -31,20 +31,20 @@ clone() {  # url tag dir
 
 libs() {
     clone https://github.com/libsdl-org/SDL.git $SDL_TAG sdl
-    cmake -S "$SRC/sdl" -B "$SRC/sdl-$SDK" "${CMAKE_IOS[@]}" -DCMAKE_INSTALL_PREFIX="$OUT/deps" \
+    cmake -S "$SRC/sdl" -B "$SRC/build-sdl-$SDK" "${CMAKE_IOS[@]}" -DCMAKE_INSTALL_PREFIX="$OUT/deps" \
           -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF
-    cmake --build "$SRC/sdl-$SDK" -j"$JOBS" && cmake --install "$SRC/sdl-$SDK"
+    cmake --build "$SRC/build-sdl-$SDK" -j"$JOBS" && cmake --install "$SRC/build-sdl-$SDK"
     clone https://github.com/FFmpeg/FFmpeg.git $FFMPEG_TAG ffmpeg
-    rm -rf "$SRC/ffmpeg-$SDK" && mkdir -p "$SRC/ffmpeg-$SDK"
+    rm -rf "$SRC/build-ffmpeg-$SDK" && mkdir -p "$SRC/build-ffmpeg-$SDK"
     # (the decoders the macOS app has: build_deps_macos.sh)
-    (cd "$SRC/ffmpeg-$SDK" && "$SRC/ffmpeg/configure" --prefix="$OUT/deps" --enable-cross-compile --target-os=darwin \
+    (cd "$SRC/build-ffmpeg-$SDK" && "$SRC/ffmpeg/configure" --prefix="$OUT/deps" --enable-cross-compile --target-os=darwin \
         --arch=aarch64 --cc="xcrun --sdk $SDK clang" --cxx="xcrun --sdk $SDK clang++" --host-cc=clang \
         --extra-cflags="-target $TRIPLE -isysroot $SYSROOT" --extra-ldflags="-target $TRIPLE -isysroot $SYSROOT" \
         --enable-static --disable-shared --enable-pic --disable-autodetect --disable-programs --disable-doc --disable-network \
         --disable-avdevice --disable-avfilter --disable-swresample --disable-debug --disable-everything \
         --enable-protocol=file --enable-demuxer=matroska,mov --enable-decoder=vp9,vp8,vorbis,opus,h264,aac \
         --enable-parser=vp9,vp8,vorbis,opus,h264,aac || { tail -40 ffbuild/config.log; exit 1; }
-     make -j"$JOBS" && make install) > "$SRC/ffmpeg-$SDK.log" 2>&1 || { tail -60 "$SRC/ffmpeg-$SDK.log"; exit 1; }
+     make -j"$JOBS" && make install) > "$SRC/build-ffmpeg-$SDK.log" 2>&1 || { tail -60 "$SRC/build-ffmpeg-$SDK.log"; exit 1; }
     ls -lh "$OUT"/deps/lib/*.a
 }
 
