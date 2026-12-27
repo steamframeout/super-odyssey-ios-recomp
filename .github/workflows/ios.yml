@@ -74,3 +74,6 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with: {name: ios-pictures, path: shots, retention-days: 7, if-no-files-found: ignore}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: {name: ios-logs, path: "*.log", retention-days: 7, if-no-files-found: ignore}
