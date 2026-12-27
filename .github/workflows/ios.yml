@@ -1,0 +1,56 @@
+# The iPhone / iPad app (docs/ios.md): an unsigned IPA, kept as an artifact of the run. No game files and no game code
+# are involved: the phone builds the game code from the player's own copy, with the compiler inside the app.
+#   libs     SDL3, FFmpeg                      (cached by their pinned versions)
+#   python   CPython for the recompiler        (cached)
+#   llvm     clang + lld for the phone         (cached; about an hour the first time)
+#   app      the app itself, then the IPA
+name: ios
+
+on:
+  push:
+    branches: [ios]
+    paths: ['runtime/**', 'tools/**', 'ios/**', 'Makefile', 'third_party/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.run_id }}
+
+env:
+  IOS_MIN: '17.0'
+
+jobs:
+  deps:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: libs, out: deps}
+          - {what: python, out: python}
+          - {what: llvm, out: llvm}
+    name: ${{ matrix.what }}
+    # Xcode 27.1 or later: an app built with an older SDK is letterboxed on iPhone Duo's inner display
+    runs-on: xcode-27
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "key=ios-${{ matrix.what }}-$(sed -n '/^${{ matrix.what }}()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/ios/${{ matrix.out }}
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version
+          brew install --quiet cmake ninja python@3.14 || true
+          tools/ios/deps.sh ${{ matrix.what }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-${{ matrix.what }}
+          path: build/ios/${{ matrix.out }}
+          retention-days: 7
+          if-no-files-found: error
