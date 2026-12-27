@@ -85,7 +85,21 @@ make IOS=1 && make IOS=1 ios-builder && tools/ios/package.sh
 
 ## Checked and not
 
-@CHECKED@
+Checked on a PC, with small programs of our own instead of the game:
+
+- the whole path from a Switch-format module to running code: `gen.py`, clang, lld, the JIT loader, run under qemu (`tools/ios/test_builder.sh`; with LLVM 18, the app has LLVM 23)
+- `gen.py` without Unicorn gives the same results as with it, about 77,000 instructions a run (`tools/ios/test_pyshim.py`)
+- the picture and the touch controls on 12 screens, both of iPhone Duo's among them, either way up and partly folded (`make test-ios-layout`)
+- the writer of the IPA with the game inside: other unzip programs read its files back unchanged
+
+Not checked by anyone yet:
+
+- the app on a real iPhone, and the game itself in it: speed, heat, memory, picture, sound
+- how long the build of the game's code takes on a phone, and whether iOS leaves it enough memory
+- StikDebug's script, SideStore's update in place and LiveContainer's Force Sign with this app
+- folding and unfolding a real iPhone Duo while playing
+
+If something fails, the app's log is `SuperOdysseyRecomp.log` in its folder in the Files app (the start before it: `-previous.log`).
 
 ## Thanks
 
