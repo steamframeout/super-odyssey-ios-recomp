@@ -1,0 +1,13 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-ios ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets:         [ arm64-ios ]
+    symbols:         [ _memcpy, _memmove, _memset, _memcmp, _strlen, _strcmp, _bzero, _fegetround, _fesetround,
+                       _sqrt, _sqrtf, _floor, _floorf, _ceil, _ceilf, _trunc, _truncf, _rint, _rintf, _round, _roundf,
+                       _fma, _fmaf, _fmin, _fminf, _fmax, _fmaxf, _sin, _sinf, _cos, _cosf, _tan, _tanf, _atan, _atanf,
+                       _asin, _asinf, _acos, _acosf, _atan2, _atan2f, _exp, _expf, _exp2, _exp2f, _log, _logf, _log2,
+                       _log2f, _log10, _log10f, _pow, _powf, _hypot, _hypotf, _fmod, _fmodf, _ldexp, _ldexpf,
+                       ___sincosf_stret, ___sincos_stret, _memset_pattern16, dyld_stub_binder ]
+...
