@@ -1,10 +1,8 @@
 # The iPhone / iPad app (docs/ios.md): an unsigned IPA, kept as an artifact of the run. No game files and no game code
 # are involved: the phone builds the game code from the player's own copy, with the compiler inside the app.
-#   app      SDL3 and FFmpeg (cached by their pinned versions), the app itself; once more for the simulator, with pictures of
-#            the setup pages on iPhone Duo's displays
-#   python   CPython for the recompiler        (cached)
-#   llvm     clang + lld for the phone         (cached; an hour or more the first time)
-#   ipa      the phone's own compiler, then everything in one IPA
+# One job: GitHub's Macs are often short, and a job that gets none in 15 minutes is dropped ("not acquired by Runner": run it
+# again). What takes long - SDL3, FFmpeg, CPython, and an hour or more of clang + lld for the phone - is cached by its pinned versions.
+# After the IPA: the app once more for the simulator, with pictures of its setup pages and touch controls.
 name: ios
 
 on:
@@ -23,91 +21,56 @@ env:
   IOS_MIN: '17.0'
 
 jobs:
-  app:
+  ipa:
     # Xcode 27.1 or later: an app built with an older SDK is letterboxed on iPhone Duo's inner display
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "h=$(sed -n '/^libs()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - id: libs
-        uses: actions/cache@v4
-        with: {path: build/ios/deps, key: "ios-libs-${{ steps.key.outputs.h }}"}
+        run: |
+          for w in libs python llvm; do
+              echo "$w=$(sed -n "/^$w()/,/^}/p;/_TAG=/p;/IOS_MIN/p" tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          done
+          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; sysctl hw.ncpu hw.memsize
+      - {id: libs, uses: actions/cache@v4, with: {path: build/ios/deps, key: "ios-libs-${{ steps.key.outputs.libs }}"}}
+      - {id: python, uses: actions/cache/restore@v4, with: {path: build/ios/python, key: "ios-python-${{ steps.key.outputs.python }}"}}
+      - {id: llvm, uses: actions/cache/restore@v4, with: {path: build/ios/llvm, key: "ios-llvm-${{ steps.key.outputs.llvm }}"}}
       - if: steps.libs.outputs.cache-hit != 'true'
         run: brew install --quiet cmake ninja || true; tools/ios/deps.sh libs
-      - run: |
-          xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; sysctl hw.ncpu hw.memsize
+      - name: the app
+        run: |
           make IOS=1 -k -j$(sysctl -n hw.ncpu) > make.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" make.log | head -150; exit 1; }
           grep "warning:" make.log | grep -E "runtime/(ios|nvn/metal|ui)" | sort | uniq -c | head -40 || true
           ls -lh build/ios/app/SuperOdysseyRecomp
-      - uses: actions/upload-artifact@v4
-        with: {name: ios-app, path: build/ios/app/SuperOdysseyRecomp, retention-days: 7, if-no-files-found: error}
-
-  sim:
-    needs: app
-    runs-on: xcode-27
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-      - id: key
-        run: echo "h=$(sed -n '/^libs()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - id: libs
-        uses: actions/cache@v4
-        with: {path: build/ios-sim/deps, key: "ios-sim-libs-${{ steps.key.outputs.h }}"}
-      - if: steps.libs.outputs.cache-hit != 'true'
-        run: brew install --quiet cmake ninja || true; IOS_SDK=iphonesimulator tools/ios/deps.sh libs
-      - run: |
-          make IOS=sim -j$(sysctl -n hw.ncpu) > make.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" make.log | head -80; exit 1; }
-          tools/ios/package.sh sim
-          tools/ios/sim_shots.sh build/ios-sim/SuperOdyssey.app shots
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: {name: ios-pictures, path: shots, retention-days: 7}
-
-  tools:
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [python, llvm]
-    name: ${{ matrix.what }}
-    runs-on: xcode-27
-    timeout-minutes: 350
-    concurrency: {group: "ios-tools-${{ matrix.what }}"}  # (a second push waits for the first one's cache)
-    steps:
-      - uses: actions/checkout@v4
-      - id: key
-        run: echo "key=ios-${{ matrix.what }}-$(sed -n '/^${{ matrix.what }}()/,/^}/p;/_TAG=/p;/IOS_MIN/p' tools/ios/deps.sh | grep -v '^#' | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - id: cache
-        uses: actions/cache@v4
-        with:
-          path: build/ios/${{ matrix.what }}
-          key: ${{ steps.key.outputs.key }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          brew install --quiet cmake ninja python@3.14 || true
-          tools/ios/deps.sh ${{ matrix.what }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-${{ matrix.what }}
-          path: build/ios/${{ matrix.what }}
-          retention-days: 7
-          if-no-files-found: error
-
-  ipa:
-    needs: [app, tools]
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: ios-app, path: build/ios/app}
-      - uses: actions/download-artifact@v4
-        with: {name: ios-python, path: build/ios/python}
-      - uses: actions/download-artifact@v4
-        with: {name: ios-llvm, path: build/ios/llvm}
-      - run: |
-          make IOS=1 ios-builder
-          tools/ios/package.sh
+      - name: python for the phone
+        if: ${{ !cancelled() && steps.python.outputs.cache-hit != 'true' }}
+        run: brew install --quiet python@3.14 || true; tools/ios/deps.sh python
+      - if: ${{ !cancelled() && steps.python.outputs.cache-hit != 'true' && hashFiles('build/ios/python/python314.zip') != '' }}
+        uses: actions/cache/save@v4
+        with: {path: build/ios/python, key: "ios-python-${{ steps.key.outputs.python }}"}
+      - name: clang and lld for the phone
+        if: ${{ !cancelled() && steps.llvm.outputs.cache-hit != 'true' }}
+        run: brew install --quiet cmake ninja || true; tools/ios/deps.sh llvm
+      - if: ${{ !cancelled() && steps.llvm.outputs.cache-hit != 'true' && hashFiles('build/ios/llvm/lib/libodyssey_llvm.a') != '' }}
+        uses: actions/cache/save@v4
+        with: {path: build/ios/llvm, key: "ios-llvm-${{ steps.key.outputs.llvm }}"}
+      - name: the builder inside the app
+        if: ${{ !cancelled() }}
+        run: make IOS=1 ios-builder
+      - name: IPA
+        run: tools/ios/package.sh
       - uses: actions/upload-artifact@v4
         with: {name: SuperOdyssey-iOS, path: build/SuperOdyssey-iOS.ipa, retention-days: 90, if-no-files-found: error}
+      - {id: simlibs, uses: actions/cache@v4, with: {path: build/ios-sim/deps, key: "ios-sim-libs-${{ steps.key.outputs.libs }}"}}
+      - name: pictures from the simulator
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          [ -f build/ios-sim/deps/lib/libSDL3.a ] || { brew install --quiet cmake ninja || true; IOS_SDK=iphonesimulator tools/ios/deps.sh libs; }
+          make IOS=sim -j$(sysctl -n hw.ncpu) > sim.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" sim.log | head -80; exit 1; }
+          tools/ios/package.sh sim
+          tools/ios/sim_shots.sh build/ios-sim/SuperOdyssey.app shots
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: {name: ios-pictures, path: shots, retention-days: 7, if-no-files-found: ignore}
