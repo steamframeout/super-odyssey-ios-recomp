@@ -287,6 +287,7 @@ static void set_open(bool open);
 #ifdef RT_IOS
 extern "C" void ios_menu_open(void) { set_open(true); }   // (runtime/ios/touch.m: the touch controls' menu button, and its x)
 extern "C" void ios_menu_close(void) { set_open(false); }
+extern "C" const char *ios_build(void);  // (runtime/ios/display.m)
 #endif
 extern "C" void menu_test_open(void) {
     set_open(true);
@@ -1414,6 +1415,7 @@ static void tab_display(void) {
 #endif
 #ifdef RT_IOS
     opt_section("iPhone screen");
+    ImGui::TextDisabled("Version %s, build %s", APP_VERSION, ios_build());
     {
         static const char *pp[] = {"Automatic", "Whole screen", "Above the controls"};
         opt_choice("Upright picture", &g_settings.portrait_picture, pp, 3, 0,

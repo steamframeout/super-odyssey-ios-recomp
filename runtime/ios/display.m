@@ -127,6 +127,12 @@ UIView *ios_root_view(void *sdl_window) {
     return w.rootViewController.view;
 }
 
+const char *ios_build(void) {
+    static char b[32];
+    if (!b[0]) snprintf(b, sizeof b, "%s", [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] description].UTF8String ?: "?");
+    return b;
+}
+
 static OdysseyScreenView *g_view;
 void ios_display_sync(void) { [g_view fit]; }
 

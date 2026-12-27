@@ -9,7 +9,8 @@ D=build/ios${SIM:+-sim}
 APP=$D/SuperOdyssey.app
 VERSION=$(sed -n 's/^#define APP_VERSION "\(.*\)"/\1/p' runtime/version.h)
 rm -rf "$APP" && mkdir -p "$APP/Frameworks" "$APP/gamelib-src" "$APP/lang" "$APP/licenses"
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@PLATFORM@/$([ "$SIM" ] && echo iPhoneSimulator || echo iPhoneOS)/" ios/Info.plist > "$APP/Info.plist"
+BUILD=${GITHUB_RUN_NUMBER:-$(git rev-list --count HEAD)}  # (tells two builds of one version apart: Display > iPhone screen)
+sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD/" -e "s/@PLATFORM@/$([ "$SIM" ] && echo iPhoneSimulator || echo iPhoneOS)/" ios/Info.plist > "$APP/Info.plist"
 # what the SDK writes for Xcode's apps: iOS decides by it how much of iPhone Duo's displays the app gets
 SDK=$([ "$SIM" ] && echo iphonesimulator || echo iphoneos)
 SDKV=$(xcrun --sdk $SDK --show-sdk-version)

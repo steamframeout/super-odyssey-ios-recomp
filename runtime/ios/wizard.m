@@ -167,7 +167,7 @@ static bool ios_gpu_ok(void) { return MTLCreateSystemDefaultDevice().supportsBCT
     case PageBuild: [self build]; break;
     case PageStart: [self start]; break;
     }
-    [self add:[self text:[NSString stringWithFormat:@"Super Odyssey %s. Log: SuperOdysseyRecomp.log in this app's folder in Files.", APP_VERSION]
+    [self add:[self text:[NSString stringWithFormat:@"Super Odyssey %s, build %s. Log: SuperOdysseyRecomp.log in this app's folder in Files.", APP_VERSION, ios_build()]
                    style:UIFontTextStyleFootnote color:UIColor.tertiaryLabelColor]];
 }
 - (void)open:(NSString *)url { [UIApplication.sharedApplication openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil]; }
@@ -418,8 +418,8 @@ bool ios_setup(const char *root) {
     ios_setup_init(root);
     IosSetupState s;
     ios_setup_get(&s);
-    LOG("[ios] %s, game files %d, game code %d (in the app %d), JIT %d (needs help %d), memory limit %llu MB, LiveContainer %d, builder %d\n",
-        g_ios_guest_ok ? "guest window ok" : "NO guest window", s.files, s.built, s.inside, ios_jit_on(), ios_jit_needs_help(),
+    LOG("[ios] build %s, %s, game files %d, game code %d (in the app %d), JIT %d (needs help %d), memory limit %llu MB, LiveContainer %d, builder %d\n",
+        ios_build(), g_ios_guest_ok ? "guest window ok" : "NO guest window", s.files, s.built, s.inside, ios_jit_on(), ios_jit_needs_help(),
         (unsigned long long)(ios_memory_limit() >> 20), ios_live_container(), ios_builder_there());
     if (s.inside) {  // (installed with the game code inside: the file it came from can go. The code itself stays: an update of the app
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;  // comes without it)

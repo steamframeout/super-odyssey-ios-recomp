@@ -43,6 +43,8 @@ void ios_wait_foreground(void);             // any other thread: returns at once
 // Where the game's picture goes in a drawable of w x h pixels (layout.c)
 void ios_picture_rect(double w, double h, double *x, double *y, double *rw, double *rh);
 
+const char *ios_build(void);                // this copy's build number (Info.plist)
+
 // ---- touch.m
 void ios_touch_attach(void *sdl_window);
 void ios_touch_menu(bool open);  // the settings menu is up: touches go to it
