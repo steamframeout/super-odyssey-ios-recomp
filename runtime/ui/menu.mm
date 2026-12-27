@@ -1414,8 +1414,8 @@ static void tab_display(void) {
         static const char *pp[] = {"Automatic", "Whole screen", "Above the controls"};
         opt_choice("Upright picture", &g_settings.portrait_picture, pp, 3, 0,
                    "With the phone held upright. Above the controls: the picture at the top, the touch controls below it. Whole "
-                   "screen: the picture everywhere, the controls over it. Automatic: above the touch controls, and the whole "
-                   "screen while a controller is connected. Changes at once, as turning, folding and unfolding the phone does.");
+                   "screen: the picture everywhere, the controls over it. Automatic: the whole screen on iPhone Duo (either "
+                   "display) and iPad, above the controls on a long phone unless a controller is connected. Changes at once, as turning, folding and unfolding the phone does.");
     }
     opt_int_slider("Touch controls size", &g_settings.touch_size, 70, 140, 5, 100, "%d%%", "How large the touch controls are.");
     opt_int_slider("Touch controls opacity", &g_settings.touch_opacity, 10, 100, 5, 55, "%d%%", "How visible the touch controls are over the picture.");

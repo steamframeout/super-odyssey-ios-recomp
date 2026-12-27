@@ -165,6 +165,10 @@ Linux / Steam Deck (experimental): a Vulkan 1.3 driver, `fuse3` if needed, and t
 
 <p align="center"><img src="docs/installer.png" alt="The installer" width="58%"></p>
 
+### iPhone and iPad
+
+An IPA that is set up entirely on the phone, with iPhone Duo support: [docs/ios.md](docs/ios.md). New, and not yet tested on a real phone.
+
 ## Updating
 
 The game checks GitHub in the background and notes when a new version is out (it can be switched off). Open **F1 >

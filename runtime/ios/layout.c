@@ -87,7 +87,8 @@ void ios_layout(const LScreen *s, LLayout *l) {
         return;
     }
     bool portrait = s->h > s->w * 1.05;
-    bool above = portrait && (s->portrait == PORTRAIT_ABOVE || (s->portrait == PORTRAIT_AUTO && !s->pad));
+    // (automatic: iPhone Duo's displays and an iPad are wide enough upright to be filled; a long phone is not, but for a controller)
+    bool above = portrait && (s->portrait == PORTRAIT_ABOVE || (s->portrait == PORTRAIT_AUTO && !s->pad && s->h > s->w * 1.7));
     if (!above) {
         l->picture = all;
         if (!s->pad) {

@@ -6,6 +6,7 @@
 // Each page says what is done, what is missing and the one next thing to press. A start with nothing missing shows none of it.
 #include "../platform.h"
 #ifdef RT_IOS
+#import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <SDL3/SDL.h>
@@ -31,6 +32,8 @@ static double free_bytes(void) {
     NSNumber *n = [[NSURL fileURLWithPath:NSHomeDirectory()] resourceValuesForKeys:@[NSURLVolumeAvailableCapacityForImportantUsageKey] error:nil][NSURLVolumeAvailableCapacityForImportantUsageKey];
     return n.doubleValue;
 }
+
+static bool ios_gpu_ok(void) { return MTLCreateSystemDefaultDevice().supportsBCTextureCompression; }
 
 @interface OdysseySetup : UIViewController <UIDocumentPickerDelegate>
 @end
@@ -150,6 +153,7 @@ static double free_bytes(void) {
     if (sub) [self add:[self text:sub style:UIFontTextStyleBody color:UIColor.secondaryLabelColor]];
 }
 - (void)show:(Page)p {
+    if (p == PageStart && !g_ios_guest_ok) p = PagePhone;
     _page = p;
     [self rebuild];
     [_scroll setContentOffset:CGPointZero animated:NO];
@@ -185,6 +189,8 @@ static double free_bytes(void) {
     ios_setup_get(&st);
     if (!st.files) [rows addObject:[self row:room > 14 ? 1 : room > 9 ? 0 : -1 title:@"Free space"
         detail:[NSString stringWithFormat:@"%.0f GB free. Setting up needs about 12 GB; the game keeps about 7 GB.", room]]];
+    if (!ios_gpu_ok()) [rows addObject:[self row:-1 title:@"Graphics chip"
+        detail:@"This one can't read the game's textures (BC formats). It takes an iPhone 15 Pro or later, or an iPad with an M chip."]];
     [self add:[self card:rows]];
     if (!g_ios_guest_ok || !more) {
         NSString *bid = NSBundle.mainBundle.bundleIdentifier;
@@ -197,6 +203,7 @@ static double free_bytes(void) {
             [self button:@"Get iRAM+" main:!g_ios_guest_ok action:^{ [self open:@"https://github.com/NexSideloading/iRAM-Plus"]; }]]]];
     }
     UIButton *b = [self button:st.files ? @"Continue" : @"Next: your game" main:g_ios_guest_ok action:^{
+        if (!g_ios_guest_ok) { [self tell:@"Extended addressing is off" text:@"Setting up works, but the game can't start until it is on."]; }
         IosSetupState s;
         ios_setup_get(&s);
         [self show:s.built ? PageStart : s.files ? PageBuild : PageGame];
@@ -289,7 +296,6 @@ static double free_bytes(void) {
     ios_setup_get(&s);
     bool ready = s.inside || ios_jit_ready();
     _jitShown = ready;
-    if (!g_ios_guest_ok) { [self show:PagePhone]; return; }
     if (ready) {
         [self head:@"Ready to play" sub:s.inside ? @"The game's code is part of the app: it opens straight into the game from now on." : @"JIT is on."];
         [self add:[self card:@[[self row:1 title:@"Game" detail:@"Set up"], [self row:1 title:@"Game code" detail:s.inside ? @"Signed with the app. No JIT needed." : @"Loaded with JIT."]]]];
