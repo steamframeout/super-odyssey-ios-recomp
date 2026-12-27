@@ -38,6 +38,8 @@ typedef struct {
 void ios_screen(IosScreen *out);           // any thread: as of the last layout
 void ios_display_attach(void *sdl_window);  // (main thread, once) follows the window from here on
 bool ios_display_changed(void);             // since the last call
+void ios_display_sync(void);                // main thread, each pass of the event loop: the window and its view are the screen's size
+void ios_wait_foreground(void);             // any other thread: returns at once, or when the app is on screen again
 // Where the game's picture goes in a drawable of w x h pixels (layout.c)
 void ios_picture_rect(double w, double h, double *x, double *y, double *rw, double *rh);
 

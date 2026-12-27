@@ -398,6 +398,14 @@ void ios_controls_shown(void *w) {
         (void)t;
         IosScreen s;
         ios_screen(&s);
+        static int lw, lh, lsw, lsh;  // (what sim_shots.sh compares: the screen's size, and SDL's)
+        int sw = 0, sh = 0;
+        SDL_GetWindowSizeInPixels(w, &sw, &sh);
+        int pw0 = 0, ph0 = 0;
+        SDL_GetWindowSize(w, &pw0, &ph0);
+        if (lw != s.w || lh != s.h || lsw != pw0 || lsh != ph0)
+            LOG("[ios] test: screen %d x %d px, SDL %d x %d px, %d x %d points, %.0f a point\n", s.w, s.h, sw, sh, pw0, ph0, s.px);
+        lw = s.w, lh = s.h, lsw = pw0, lsh = ph0;
         double x, y, pw, ph;
         ios_picture_rect(s.w / s.px, s.h / s.px, &x, &y, &pw, &ph);
         pic.frame = CGRectMake(x, y, pw, ph);
@@ -413,17 +421,21 @@ bool ios_setup(const char *root) {
     LOG("[ios] %s, game files %d, game code %d (in the app %d), JIT %d (needs help %d), memory limit %llu MB, LiveContainer %d, builder %d\n",
         g_ios_guest_ok ? "guest window ok" : "NO guest window", s.files, s.built, s.inside, ios_jit_on(), ios_jit_needs_help(),
         (unsigned long long)(ios_memory_limit() >> 20), ios_live_container(), ios_builder_there());
-    if (s.inside) {  // (installed with the game code inside: the copies that made it are in the way now)
-        remove(LIB);
-        remove(LIB ".id");
-        remove(IPA.UTF8String);
+    if (s.inside) {  // (installed with the game code inside: the file it came from can go. The code itself stays: an update of the app
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;  // comes without it)
+        [NSFileManager.defaultManager removeItemAtPath:[docs stringByAppendingPathComponent:IPA] error:nil];
     }
     if (g_ios_guest_ok && s.built && (s.inside || ios_jit_ready()) && !getenv("ODYSSEY_IOS_SETUP")) return true;
     const char *page = getenv("ODYSSEY_IOS_PAGE");
-    if (page && atoi(page) == 5) {  // (the touch controls round an empty picture: sim_shots.sh)
+    if (page && atoi(page) >= 5) {  // (the touch controls round an empty picture: sim_shots.sh)
         void ios_controls_shown(void *w);
         ios_controls_shown(ui_window());
-        for (;;) { SDL_Event e; while (SDL_PollEvent(&e)) {} [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; }
+        if (atoi(page) == 6) {  // (held sideways)
+            UIWindowScene *sc = ios_root_view(ui_window()).window.windowScene;
+            [sc requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscapeRight]
+                                        errorHandler:^(NSError *e) { LOG("[ios] test: %s\n", e.localizedDescription.UTF8String); }];
+        }
+        for (;;) { SDL_Event e; while (SDL_PollEvent(&e)) {} ios_display_sync(); [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; }
     }
     UIViewController *top = ios_root_view(ui_window()).window.rootViewController;
     OdysseySetup *v = [OdysseySetup new];

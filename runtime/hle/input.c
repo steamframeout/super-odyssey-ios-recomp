@@ -1443,6 +1443,9 @@ HLE_FUNC("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19
     // in one burst: within 20 ms these states were filled at the game's clock between its reports, a repeat of the
     // last reading, and aiming with it stuttered. Its reports carry their own times, so it gets 60 ms.)
     uint64_t live_ns = src_id && switch2_owns(src_id) ? 60000000ull : 20000000ull;
+#ifdef RT_IOS
+    live_ns = 60000000ull;  // (the phone's samples come in bursts too, with the screen's refreshes)
+#endif
     bool shaking = shake_held(now);
     bool sensor_live = live && mot.has_gyro && mot.last_push_ns && now - mot.last_push_ns < live_ns && !shaking;
     if (!sensor_live) {

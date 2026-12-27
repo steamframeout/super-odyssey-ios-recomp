@@ -231,6 +231,10 @@ static void drain_gone(void) {
 void renderer_submit(void) {
     end_pass();
     drain_gone();
+#ifdef RT_IOS
+    extern void ios_wait_foreground(void);
+    if (cmdbuf) ios_wait_foreground();  // (iOS refuses an app's GPU work in the background, and what it would have drawn is lost)
+#endif
     if (cmdbuf) {
         id<MTLCommandBuffer> c = cmdbuf;
         cmdbuf = nil;

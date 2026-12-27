@@ -18,6 +18,7 @@
 #define HAVE_METALFX 1
 #endif
 #include "output_scale.h"
+#include "kbprompts.h"
 #import <QuartzCore/CAMetalLayer.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
@@ -175,6 +176,8 @@ typedef struct {
     int reg;             // slot in g_reg (live textures, for the "largest textures" dump) + 1
     int tp;              // runtime/nvn/texpatch.c: 0 not checked yet, -1 none, else known UI texture + 1
     uint32_t tp_gen;     // texpatch_generation() it was last uploaded with
+    int kbp;             // kbprompts.c: 1 the game's button icon sheet, 2 has its shape (to be looked at), -1 not it, 0 not known
+    uint32_t kbp_gen;    // kbprompts_generation() it was last uploaded with
 } TexBackend;
 
 // Live textures (diagnostics: the overworld slowdown at 32:9 - the same textures used 870 MB and 4x the GPU time
@@ -319,12 +322,75 @@ int g_tex_live;              // (stats: Metal textures alive and their size)
 uint64_t g_tex_live_bytes;
 void renderer_texture_gone(void *nvn_tex, void *mtl_tex);  // renderer.m
 
+// `from` drawn over all of `to` (colour textures of one format, another size): every level and layer. In a command buffer of its
+// own: the size changes only between frames (backend_present), so what was drawn into `from` is committed already, and
+// what will be drawn into `to` isn't yet.
+static void keep_picture(id<MTLTexture> from, id<MTLTexture> to) {
+    if (!from || !to || !queue || from.pixelFormat != to.pixelFormat || from.sampleCount > 1 || to.sampleCount > 1 ||
+        from.arrayLength != to.arrayLength || (from.textureType != MTLTextureType2D && from.textureType != MTLTextureType2DArray)) return;
+    MTLPixelFormat pf = from.pixelFormat;
+    if (pf == MTLPixelFormatDepth16Unorm || pf == MTLPixelFormatDepth32Float || pf == MTLPixelFormatStencil8 ||
+        pf == MTLPixelFormatDepth32Float_Stencil8) return;  // (drawn anew every frame)
+    static NSMutableDictionary<NSNumber *, id> *pipes;
+    static id<MTLSamplerState> smp;
+    @autoreleasepool {
+        if (!pipes) {
+            pipes = [NSMutableDictionary new];
+            MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new];
+            sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
+            smp = [dev newSamplerStateWithDescriptor:sd];
+        }
+        id pipe = pipes[@(pf)];
+        if (!pipe) {
+            static id<MTLLibrary> lib;
+            NSError *err = nil;
+            if (!lib) lib = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\n"
+                "struct V { float4 pos [[position]]; float2 uv; };\n"
+                "vertex V vs(uint v [[vertex_id]]) { float2 p = float2((v << 1) & 2, v & 2); V o; o.pos = float4(p * 2 - 1, 0, 1); o.uv = float2(p.x, 1 - p.y); return o; }\n"
+                "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv, level(0)); }\n"
+                                                  options:nil error:&err];
+            MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
+            pd.vertexFunction = [lib newFunctionWithName:@"vs"];
+            pd.fragmentFunction = [lib newFunctionWithName:@"fs"];
+            pd.colorAttachments[0].pixelFormat = pf;
+            pipe = lib ? [dev newRenderPipelineStateWithDescriptor:pd error:&err] : nil;
+            if (!pipe) LOG("[metal] format %lu isn't carried over a size change\n", (unsigned long)pf);  // (whole numbers: none are pictures)
+            pipes[@(pf)] = pipe ?: NSNull.null;
+        }
+        if (!pipe || pipe == NSNull.null) return;
+        id<MTLCommandBuffer> c = [queue commandBuffer];
+        NSUInteger levels = MIN(from.mipmapLevelCount, to.mipmapLevelCount);
+        for (NSUInteger s = 0; s < to.arrayLength; s++)
+            for (NSUInteger lv = 0; lv < levels; lv++) {
+                id<MTLTexture> src = [from newTextureViewWithPixelFormat:pf textureType:MTLTextureType2D levels:NSMakeRange(lv, 1) slices:NSMakeRange(s, 1)];
+                MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+                rp.colorAttachments[0].texture = to;
+                rp.colorAttachments[0].level = lv;
+                rp.colorAttachments[0].slice = s;
+                rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:rp];
+                [e setRenderPipelineState:pipe];
+                [e setFragmentTexture:src atIndex:0];
+                [e setFragmentSamplerState:smp atIndex:0];
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [e endEncoding];
+            }
+        [c commit];
+    }
+}
+
 static TexBackend *tex_backend(NvnTexture *t) {
     if (t->backend) {
         TexBackend *b = (TexBackend *)t->backend;
         if (b->scalable && (b->sx != g_rs_x || b->sy != g_rs_y)) {  // output resolution changed: reallocate
+            // The old picture goes into the new texture, scaled, as in vulkan/textures.c tex_backend (which says why): most
+            // of these are drawn anew every frame, but not all - a backdrop drawn once, a menu's still of the scene - and
+            // a new texture holds whatever its memory did.
+            id<MTLTexture> old = b->tex;
             release_backend_texture(t, b);
             create_backend_texture(t, b);
+            keep_picture(old, b->tex);
         }
         return b;
     }
@@ -436,18 +502,23 @@ static uint64_t fnv_sample(const uint8_t *p, uint64_t n) {
 // Upload all levels/layers from block-linear guest memory.
 static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncoder> blit) {
     if (!t->addr || t->target == 10) return;
-    if (b->uploaded && b->checked_frame == g_frame_counter) return;  // (fast exits before any layout math)
-    if (b->uploaded && !b->dynamic && ((g_frame_counter + ((uintptr_t)b >> 6)) & 7)) return;
+    // the game's button icon sheet (nvn/kbprompts.c): looked for once other icons than the game's are wanted, and uploaded
+    // again, its bytes unchanged, when they change - as in vulkan/textures.c
+    bool look = !b->kbp && b->uploaded && kbprompts_active() && t->layout.fmt && t->layout.layers <= 1 &&
+                kbprompts_candidate(t->width, t->height, t->layout.fmt->bw, t->layout.fmt->bh, t->layout.fmt->bpb);
+    bool repatch = look || (b->kbp > 0 && b->kbp_gen != kbprompts_generation());
+    if (b->uploaded && b->checked_frame == g_frame_counter && !repatch) return;  // (fast exits before any layout math)
+    if (b->uploaded && !b->dynamic && ((g_frame_counter + ((uintptr_t)b >> 6)) & 7) && !repatch) return;
     const FormatInfo *fi = t->layout.fmt;
     MtlFormat mf = mtl_format(t->format);
     uint64_t total = tegra_total_size(&t->layout);
     // CPU-written textures (e.g. font glyph caches) change sparsely, so a strided sample can miss
     // updates. Check at most once per frame; textures seen changing get a full hash every frame,
     // the rest a full hash on a rotating ~16 MB/frame budget plus a cheap sample otherwise.
-    if (b->uploaded && b->checked_frame == g_frame_counter) return;
+    if (b->uploaded && b->checked_frame == g_frame_counter && !repatch) return;
     // Textures that have never changed since upload (almost all: loaded from files) are re-checked every 8th
     // frame, staggered per texture; ones seen changing (glyph caches, video...) every frame.
-    if (b->uploaded && !b->dynamic && ((g_frame_counter + ((uintptr_t)b >> 6)) & 7)) return;
+    if (b->uploaded && !b->dynamic && ((g_frame_counter + ((uintptr_t)b >> 6)) & 7) && !repatch) return;
     b->checked_frame = g_frame_counter;
     // linear textures are the CPU-written kind (the font glyph cache, 1024x2048 R8, video): checked in full every
     // frame from the start - a strided sample missed newly rasterized glyphs, so characters of new text popped in
@@ -461,14 +532,17 @@ static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncode
     if (!full && g_frame_counter - b->full_frame >= 120 && full_hash_budget >= total) { full = true; full_hash_budget -= total; }
     if (!b->tp) b->tp = texpatch_identify(t) + 1;  // (button prompts / Hero Mode icon: re-uploaded when their look changes)
     bool restyle = b->tp > 0 && b->uploaded && b->tp_gen != texpatch_generation();
-    if (!full && !restyle) {
+    if (!full && !restyle && !repatch) {
         uint64_t sh = fnv_sample(mem, total);
         if (sh == b->sample_hash) return;
     }
     uint64_t h = hash_full(mem, total);
     b->full_frame = g_frame_counter;
     b->sample_hash = fnv_sample(mem, total);
-    if (b->uploaded && h == b->data_hash && !restyle) return;
+    if (b->uploaded && h == b->data_hash && !restyle && !repatch) return;
+    if (!b->uploaded || h != b->data_hash || look)
+        b->kbp = t->layout.layers <= 1 && kbprompts_candidate(t->width, t->height, fi->bw, fi->bh, fi->bpb) ? 2 : -1;
+    if (b->kbp > 0) b->kbp_gen = kbprompts_generation();
     if (b->uploaded && h != b->data_hash) b->dynamic = true;
     if (b->tp > 0) b->tp_gen = texpatch_generation();
     b->data_hash = h;
@@ -492,6 +566,15 @@ static void upload_texture(NvnTexture *t, TexBackend *b, id<MTLBlitCommandEncode
                 tegra_deswizzle(src, lin, l.wb, l.hb, l.d, fi->bpb, l.block_height_log2, l.block_depth_log2);
             }
             if (b->tp > 0 && layer == 0) texpatch_apply(b->tp - 1, lv, lin, l.w, l.h, row);
+            if (b->kbp == 2 && lv == 0) {
+                static uint64_t not_sheet[128];  // (contents already found not to be the sheet, by their hash)
+                static unsigned n_not;
+                bool known = false;
+                for (unsigned i = 0; i < n_not && i < 128 && !known; i++) known = not_sheet[i] == h;
+                b->kbp = !known && kbprompts_identify(lin, l.wb, l.hb) ? 1 : -1;
+                if (b->kbp < 0 && !known) not_sheet[n_not++ % 128] = h;
+            }
+            if (b->kbp == 1) kbprompts_apply(lv, lin, l.wb, l.hb);
             uint8_t *data = lin;
             uint32_t out_row = row;
             static int bc5log;  // ODYSSEY_LOG_BC5: endpoint bytes of BC5 (0x4B/0x4C) textures (unorm ~128 vs snorm ~0)
@@ -983,6 +1066,9 @@ void backend_frame_done(NvnTexture *t, uint64_t present_at) { (void)t, (void)pre
 
 void backend_present(NvnTexture *t) {
     g_last_presented = t;
+#ifdef RT_IOS
+    ios_wait_foreground();  // (the game stands still while the app isn't on screen)
+#endif
     extern void renderer_submit(void);
     renderer_submit();  // same queue: the present pass runs after the frame's work
     TexBackend *b = t->backend;
@@ -1197,7 +1283,9 @@ void ui_window_init(void) {
     // ODYSSEY_HIDDEN=1: never shown (automated test runs render off screen without taking the user's focus)
     SDL_WindowFlags wflags = SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef RT_IOS
-    wflags |= SDL_WINDOW_FULLSCREEN;  // (no status bar; resizable: every way up, and both of iPhone Duo's displays)
+    // No status bar; resizable: every way up, and both of iPhone Duo's displays. Not FULLSCREEN: coming back to the app, SDL gives
+    // such a window the size of its display's mode - the phone upright - however it is held.
+    wflags |= SDL_WINDOW_BORDERLESS;
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // (dimmed, and two swipes to leave: a thumb's slip doesn't)
 #endif
@@ -1261,6 +1349,7 @@ int ui_run(void) {
         ios_touch_menu(menu_is_open());
         // (the layer's own size: during a fold SDL's window size comes a few events later. The next frame is drawn at the
         // new one, its render targets reallocated at the new scale - tex_backend.)
+        ios_display_sync();
         IosScreen is;
         ios_screen(&is);
         if (is.w > 0 && (layer.drawableSize.width != is.w || layer.drawableSize.height != is.h)) {

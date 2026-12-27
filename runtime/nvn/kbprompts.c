@@ -164,6 +164,9 @@ enum { STYLE_GAME = 0, STYLE_KEYBOARD, STYLE_XBOX, STYLE_PLAYSTATION };
 static _Atomic int g_last_kb = -1;  // the device used last: 1 keyboard / mouse, 0 controller, -1 none yet
 static _Atomic bool g_ever;         // icons other than the game's were wanted once (from then on the sheet is looked after)
 void kbprompts_note_device(bool keyboard) {
+#ifdef RT_IOS
+    if (keyboard && !SDL_HasKeyboard()) return;  // (a finger on the picture comes as a mouse's)
+#endif
     g_last_kb = keyboard;
 }
 

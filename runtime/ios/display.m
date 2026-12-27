@@ -6,6 +6,9 @@
 #import <UIKit/UIKit.h>
 #include <SDL3/SDL.h>
 #include <os/lock.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
 
 #include "../settings.h"
 #include "ios_app.h"
@@ -15,6 +18,7 @@
 static os_unfair_lock g_lock = OS_UNFAIR_LOCK_INIT;
 static IosScreen g_screen;
 static bool g_changed;
+static SDL_Window *g_window;
 
 void ios_screen(IosScreen *out) {
     os_unfair_lock_lock(&g_lock);
@@ -57,12 +61,49 @@ void ios_picture_rect(double w, double h, double *x, double *y, double *rw, doub
 // ---- the fold (iOS 27.1, iPhone Duo): UIView's reserved regions of the "division" kind, there only while partly folded
 void ios_fold_region(const void *view, double out[4]);  // (fold.swift)
 
+// ---- in the background: iOS takes no GPU work from the app then, and tries its window in other sizes for the app switcher's pictures
+static _Atomic bool g_away;
+static _Atomic int g_waiting;
+void ios_wait_foreground(void) {
+    if (!atomic_load(&g_away) || pthread_main_np()) return;
+    atomic_fetch_add(&g_waiting, 1);
+    while (atomic_load(&g_away)) usleep(20000);
+    atomic_fetch_sub(&g_waiting, 1);
+}
+
 @interface OdysseyScreenView : UIView
 @end
 @implementation OdysseyScreenView
+- (void)away {
+    atomic_store(&g_away, true);
+    // (the frame being drawn gets to its end or to its next submission: the app is stopped soon after this returns)
+    for (int i = 0; i < 50 && !atomic_load(&g_waiting); i++) usleep(5000);
+}
+- (void)back {
+    atomic_store(&g_away, false);
+    [self fit];
+}
+// The window, SDL's view and SDL's idea of them are the scene's size. SDL sets its view's frame from an old call that can tell the way
+// the phone was held before, and its window's size from the display's mode, which is upright.
+- (void)fit {
+    UIWindow *w = self.window;
+    UIView *root = w.rootViewController.view;
+    if (!w || !root || atomic_load(&g_away)) return;
+    CGSize s = w.windowScene.coordinateSpace.bounds.size;
+    if (s.width < 1 || s.height < 1) return;
+    if (!CGSizeEqualToSize(w.bounds.size, s)) w.frame = CGRectMake(0, 0, s.width, s.height);
+    if (!CGSizeEqualToSize(root.bounds.size, w.bounds.size)) root.frame = w.bounds;
+    CGFloat scale = self.traitCollection.displayScale;
+    if (scale > 0 && root.layer.contentsScale != scale) root.layer.contentsScale = scale, [root setNeedsLayout];
+    int sw = 0, sh = 0;
+    if (g_window && SDL_GetWindowSize(g_window, &sw, &sh) && (sw != (int)root.bounds.size.width || sh != (int)root.bounds.size.height))
+        [root setNeedsLayout];  // (its view controller tells SDL the size at each layout)
+    [root layoutIfNeeded];
+    [self note];
+}
 - (void)note {
     UIWindow *w = self.window;
-    if (!w) return;
+    if (!w || atomic_load(&g_away)) return;
     CGSize s = self.bounds.size;
     CGFloat scale = self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 1;
     UIEdgeInsets e = self.safeAreaInsets;
@@ -86,13 +127,22 @@ UIView *ios_root_view(void *sdl_window) {
     return w.rootViewController.view;
 }
 
+static OdysseyScreenView *g_view;
+void ios_display_sync(void) { [g_view fit]; }
+
 void ios_display_attach(void *sdl_window) {
     UIView *root = ios_root_view(sdl_window);
+    g_window = sdl_window;
     OdysseyScreenView *v = [[OdysseyScreenView alloc] initWithFrame:root.bounds];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     v.userInteractionEnabled = NO;
     v.backgroundColor = UIColor.clearColor;
     [root addSubview:v];
+    g_view = v;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:v selector:@selector(away) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:v selector:@selector(back) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [nc addObserver:v selector:@selector(back) name:UIApplicationDidBecomeActiveNotification object:nil];
     [v layoutIfNeeded];
     [v note];
     if (@available(iOS 17.0, *))

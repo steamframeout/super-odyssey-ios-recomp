@@ -16,10 +16,16 @@ xcrun simctl install "$ID" "$APP" || exit 1
 B=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
 DATA=$(xcrun simctl get_app_container "$ID" "$B" data)
 ok=0
-for p in 0 1 2 3 5; do
+for p in 0 1 2 3 5 6; do
     SIMCTL_CHILD_ODYSSEY_IOS_PAGE=$p xcrun simctl launch --terminate-running-process "$ID" "$B" || ok=1
     sleep 8
     xcrun simctl io "$ID" screenshot --type=png "$OUT/page$p.png" || ok=1
+    if [ $p -ge 5 ]; then  # leave the app and come back: the picture and the controls have to be where they were
+        xcrun simctl launch "$ID" com.apple.Preferences; sleep 5
+        xcrun simctl launch "$ID" "$B"; sleep 5
+        xcrun simctl io "$ID" screenshot --type=png "$OUT/page$p-back.png" || ok=1
+        echo "--- page $p"; grep "test:" "$DATA/Documents/SuperOdysseyRecomp.log"
+    fi
     cp "$DATA/Documents/SuperOdysseyRecomp.log" "$OUT/page$p.log" 2>/dev/null
 done
 cat "$OUT/page0.log" | head -40

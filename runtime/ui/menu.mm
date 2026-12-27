@@ -713,6 +713,10 @@ void menu_apply_window_requests(void *win) {
         g_game_look = true, g_native_page = true, set_open(true);
     if (g_want_quit.exchange(false) && !g_open.load() && !g_setup.load() && !g_quit_prompt.load())
         g_quit_only = true, g_quit_prompt = true, set_open(true);
+#ifdef RT_IOS
+    g_want_window_apply = false;  // (the window is the screen's: its size is iOS's to say)
+    return;
+#endif
     static bool first = true;
     bool apply = g_want_window_apply.exchange(false) ||
                  (first && !getenv("ODYSSEY_WINDOW") && !getenv("ODYSSEY_HIDDEN"));
@@ -1077,7 +1081,7 @@ extern "C" void vk_request_swapchain_remake(void);
 extern "C" void output_scale_preview(double dw, double dh, double want, int mode, double *w, double *h);
 extern "C" float odyssey_wide_shape(void);
 extern "C" int input_pad_family(void);  // runtime/hle/input.c
-extern "C" bool kbprompts_active(void);  // runtime/nvn/kbprompts.c (keyboard / mouse icons shown now)
+extern "C" int kbprompts_style(void);  // runtime/nvn/kbprompts.c (1: keyboard / mouse icons shown now)
 extern "C" void input_stick_now(int right, float *x, float *y);  // runtime/hle/input.c
 extern "C" void input_motion_calibrate(void);
 extern "C" int input_motion_calibration(void);
@@ -1419,6 +1423,9 @@ static void tab_display(void) {
     }
     opt_int_slider("Touch controls size", &g_settings.touch_size, 70, 140, 5, 100, "%d%%", "How large the touch controls are.");
     opt_int_slider("Touch controls opacity", &g_settings.touch_opacity, 10, 100, 5, 55, "%d%%", "How visible the touch controls are over the picture.");
+    opt_int_slider("Motion strength", &g_settings.touch_motion, 50, 400, 10, 170, "%d%%",
+                   "How strongly a shake or a flick of the phone counts in the game. Higher if throwing with motion takes too much "
+                   "force, lower if Mario throws Cappy by himself. Motion controls themselves are switched in Controls.");
     opt_toggle("Phone vibration", &g_settings.touch_haptics, true,
                "The game's vibration in the phone itself, and a light tick when a touch button goes down. Off while a "
                "controller is connected: it vibrates instead.");
@@ -3393,7 +3400,7 @@ static void tab_about(void) {
         static const int vals[] = {PROMPTS_CONTROLLER, PROMPTS_KEYBOARD, PROMPTS_SWITCH, PROMPTS_XBOX, PROMPTS_PLAYSTATION};
         static const char *const names[] = {"Connected controller", "Keyboard and mouse", "Switch", "Xbox", "PlayStation"};
         int fam = input_pad_family();
-        int resolved = kbprompts_active() ? PROMPTS_KEYBOARD : fam == 2 ? PROMPTS_PLAYSTATION : fam == 1 ? PROMPTS_XBOX
+        int resolved = kbprompts_style() == 1 ? PROMPTS_KEYBOARD : fam == 2 ? PROMPTS_PLAYSTATION : fam == 1 ? PROMPTS_XBOX
                                                                                                     : PROMPTS_SWITCH;
         opt_next_dropdown();
         opt_choice_resolved("Button prompts", &g_settings.prompts, PROMPTS_AUTO, vals, names, 5, resolved,

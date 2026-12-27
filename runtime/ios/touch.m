@@ -98,6 +98,7 @@ typedef struct { __unsafe_unretained UITouch *t; int id; CGPoint from, last; } F
     id<CHHapticAdvancedPatternPlayer> _player;
     uint32_t _rumbleNow;
     int _n;
+    int _style;  // kbprompts_style(): 2 Xbox, 3 PlayStation
 }
 
 - (instancetype)initWithFrame:(CGRect)r {
@@ -129,9 +130,15 @@ typedef struct { __unsafe_unretained UITouch *t; int id; CGPoint from, last; } F
     static NSString *const names[TC_COUNT] = {[TC_A] = @"A", [TC_B] = @"B", [TC_X] = @"X", [TC_Y] = @"Y", [TC_L] = @"L", [TC_R] = @"R", [TC_ZL] = @"ZL",
         [TC_ZR] = @"ZR", [TC_PLUS] = @"+", [TC_MINUS] = @"\u2212", [TC_LCLICK] = @"L3", [TC_RCLICK] = @"R3", [TC_UP] = @"\u25B2", [TC_DOWN] = @"\u25BC",
         [TC_LEFT] = @"\u25C0\uFE0E", [TC_RIGHT] = @"\u25B6\uFE0E", [TC_MENU] = @"\u2261"};
+    // the same names as the game's button prompts show (the buttons stay where they are)
+    static NSString *const xbox[TC_COUNT] = {[TC_A] = @"B", [TC_B] = @"A", [TC_X] = @"Y", [TC_Y] = @"X", [TC_L] = @"LB", [TC_R] = @"RB", [TC_ZL] = @"LT",
+        [TC_ZR] = @"RT", [TC_PLUS] = @"\u2630", [TC_MINUS] = @"\u29C9"};
+    static NSString *const ps[TC_COUNT] = {[TC_A] = @"\u25CB", [TC_B] = @"\u2715", [TC_X] = @"\u25B3", [TC_Y] = @"\u25A1", [TC_L] = @"L1", [TC_R] = @"R1",
+        [TC_ZL] = @"L2", [TC_ZR] = @"R2"};
     for (int i = 0; i < TC_COUNT; i++) {
         LControl c = _l.c[i];
         if (!c.on) continue;
+        NSString *name = (_style == 2 ? xbox[i] : _style == 3 ? ps[i] : nil) ?: names[i];
         CGRect r = CGRectMake(c.x - c.w / 2, c.y - c.h / 2, c.w, c.h);
         UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(r, 1, 1) cornerRadius:MIN(c.w, c.h) / 2 - 1];
         [[UIColor colorWithWhite:_down[i] ? 1 : 0.08 alpha:(_down[i] ? 0.45 : 0.35) * k] setFill];
@@ -149,8 +156,8 @@ typedef struct { __unsafe_unretained UITouch *t; int id; CGPoint from, last; } F
         bool small = i == TC_LCLICK || i == TC_RCLICK || (i >= TC_UP && i <= TC_RIGHT);
         UIFont *f = [UIFont systemFontOfSize:MIN(c.w, c.h) * (small ? 0.42 : 0.5) weight:UIFontWeightSemibold];
         NSDictionary *a = @{NSFontAttributeName: f, NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.95 * k]};
-        CGSize z = [names[i] sizeWithAttributes:a];
-        [names[i] drawAtPoint:CGPointMake(c.x - z.width / 2, c.y - z.height / 2) withAttributes:a];
+        CGSize z = [name sizeWithAttributes:a];
+        [name drawAtPoint:CGPointMake(c.x - z.width / 2, c.y - z.height / 2) withAttributes:a];
     }
     if (_looking) {
         [[UIColor colorWithWhite:1 alpha:0.35 * k] setStroke];
@@ -242,8 +249,8 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
 }
 
 // ---- motion: the phone as a controller lying flat with its screen up (x to the right of the picture, y out of the screen)
-- (void)sendMotion {
-    CMDeviceMotion *m = _motion.deviceMotion;
+// Every sample of the phone's (100 a second), with the phone's own times: read once a screen refresh, half of a flick was missed.
+- (void)motion:(CMDeviceMotion *)m {
     if (!m || !g_joy) return;
     UIInterfaceOrientation o = self.window.windowScene.effectiveGeometry.interfaceOrientation;
     double rx, ry, ux, uy;  // the picture's right and up in the phone's axes
@@ -253,14 +260,28 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
     case UIInterfaceOrientationPortraitUpsideDown: rx = -1, ry = 0, ux = 0, uy = -1; break;
     default: rx = 1, ry = 0, ux = 0, uy = 1; break;
     }
+    // (Apple's accelerations have the other sign from SDL's, gravity's and the hand's alike: SDL_coremotionsensor.m. A phone is moved
+    // more gently than a Joy-Con, whose swings the game waits for: the hand's part is made stronger, "Motion strength")
+    double k = g_settings.touch_motion / 100.0;
     double w[3] = {m.rotationRate.x, m.rotationRate.y, m.rotationRate.z};
-    double a[3] = {m.userAcceleration.x - m.gravity.x, m.userAcceleration.y - m.gravity.y, m.userAcceleration.z - m.gravity.z};
+    double a[3] = {-m.gravity.x - k * m.userAcceleration.x, -m.gravity.y - k * m.userAcceleration.y, -m.gravity.z - k * m.userAcceleration.z};
     float gyro[3] = {(float)(w[0] * rx + w[1] * ry), (float)w[2], (float)-(w[0] * ux + w[1] * uy)};
     float acc[3] = {(float)(a[0] * rx + a[1] * ry), (float)a[2], (float)-(a[0] * ux + a[1] * uy)};
     for (int i = 0; i < 3; i++) acc[i] *= SDL_STANDARD_GRAVITY;
-    Uint64 ns = SDL_GetTicksNS();
-    SDL_SendJoystickVirtualSensorData(g_joy, SDL_SENSOR_GYRO, ns, gyro, 3);
+    Uint64 ns = (Uint64)(m.timestamp * 1e9);
     SDL_SendJoystickVirtualSensorData(g_joy, SDL_SENSOR_ACCEL, ns, acc, 3);
+    SDL_SendJoystickVirtualSensorData(g_joy, SDL_SENSOR_GYRO, ns, gyro, 3);
+    // (the log says what came: how many samples, and the strongest movement)
+    static int n, lines;
+    static double top, turn, since;
+    n++;
+    top = fmax(top, sqrt(m.userAcceleration.x * m.userAcceleration.x + m.userAcceleration.y * m.userAcceleration.y + m.userAcceleration.z * m.userAcceleration.z));
+    turn = fmax(turn, sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
+    if (!since) since = m.timestamp;
+    if (m.timestamp - since >= 10 && lines < 60) {
+        LOG("[touch] motion: %.0f samples a second, strongest shake %.1f G, fastest turn %.1f rad/s, held %ld\n", n / (m.timestamp - since), top, turn, (long)o);
+        n = 0, top = turn = 0, since = m.timestamp, lines++;
+    }
 }
 
 // ---- vibration: one endless hum whose strength and sharpness follow the game's two motors
@@ -310,12 +331,21 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
         if (want && !_motion) {
             _motion = [CMMotionManager new];
             _motion.deviceMotionUpdateInterval = 1.0 / 100;
-            [_motion startDeviceMotionUpdates];
+            if (!_motion.deviceMotionAvailable) LOG("[touch] motion: this device has no gyro\n");
+            __weak OdysseyTouchView *me = self;
+            [_motion startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *m, NSError *e) {
+                static bool said;
+                if (e && !said) said = true, LOG("[touch] motion: %s\n", e.localizedDescription.UTF8String);
+                [me motion:m];
+            }];
         } else if (!want && _motion) {
             [_motion stopDeviceMotionUpdates];
             _motion = nil;
         }
     }
+    extern int kbprompts_style(void);  // runtime/nvn/kbprompts.c
+    int style = kbprompts_style();
+    if (style != _style) _style = style, [self setNeedsDisplay];
     LScreen s;
     ios_screen_layout(&s);
     static int opacity;
@@ -334,7 +364,6 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
         _lookSpeed = CGPointMake(_lookSpeed.x * 0.35, _lookSpeed.y * 0.35);  // (a finger's samples come unevenly)
         stick(true, x, y);
     }
-    [self sendMotion];
     [self rumbleTo:g_settings.touch_haptics && g_joy ? atomic_load(&g_rumble) : 0];
 }
 @end
