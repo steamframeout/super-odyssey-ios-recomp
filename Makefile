@@ -158,7 +158,7 @@ OSFLAGS  := $(IOS_ARCH)
 LDFLAGS  := $(DEPS)/lib/libSDL3.a $(DEPS)/lib/libavformat.a $(DEPS)/lib/libavcodec.a $(DEPS)/lib/libswscale.a $(DEPS)/lib/libavutil.a \
             -L$(IOS_ROOT)/usr/lib/swift -L$(IOS_SWIFTLIB) -Wl,-rpath,/usr/lib/swift \
             -lz -liconv -lobjc -Wl,-export_dynamic -Wl,-rpath,@executable_path/Frameworks \
-            $(foreach f,CoreFoundation Foundation UIKit Metal MetalFX QuartzCore ImageIO CoreGraphics UniformTypeIdentifiers CoreHaptics \
+            $(foreach f,CoreFoundation Foundation UIKit Metal $(if $(filter sim,$(IOS)),,MetalFX) QuartzCore ImageIO CoreGraphics UniformTypeIdentifiers CoreHaptics \
               CoreMotion GameController AVFoundation AudioToolbox CoreAudio CoreVideo CoreMedia CoreBluetooth OpenGLES,-framework $(f))
 endif
 else ifeq ($(PLATFORM),linux)

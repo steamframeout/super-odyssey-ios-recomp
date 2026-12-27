@@ -68,7 +68,7 @@ jobs:
         timeout-minutes: 45
         run: |
           [ -f build/ios-sim/deps/lib/libSDL3.a ] || { brew install --quiet cmake ninja || true; IOS_SDK=iphonesimulator tools/ios/deps.sh libs; }
-          make IOS=sim -j$(sysctl -n hw.ncpu) > sim.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" sim.log | head -80; exit 1; }
+          make IOS=sim -k -j$(sysctl -n hw.ncpu) > sim.log 2>&1 || { grep -E "error:|Undefined|referenced from|^  \"|ld: |\*\*\*" sim.log | head -80; exit 1; }
           tools/ios/package.sh sim
           tools/ios/sim_shots.sh build/ios-sim/SuperOdyssey.app shots
       - if: ${{ !cancelled() }}
