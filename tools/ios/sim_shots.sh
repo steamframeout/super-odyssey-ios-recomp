@@ -6,9 +6,13 @@ APP=$1; OUT=$2; mkdir -p "$OUT"
 xcrun simctl list devicetypes | grep -i iphone | tail -12
 DEV=$(xcrun simctl list devicetypes | grep -i "iPhone Duo" | tail -1 | sed 's/.*(\(com[^)]*\)).*/\1/')
 [ -n "$DEV" ] || DEV=$(xcrun simctl list devicetypes | grep -i "iPhone.*Pro Max" | tail -1 | sed 's/.*(\(com[^)]*\)).*/\1/')
-RT=$(xcrun simctl list runtimes | grep -i '^iOS' | tail -1 | sed 's/.* - //')
+xcrun simctl list runtimes | grep -i '^iOS'
+ID=
+for RT in $(xcrun simctl list runtimes | grep -i '^iOS' | sed 's/.* - //; s/ .*//' | tail -r); do  # (the newest that has this phone)
+    ID=$(xcrun simctl create odyssey "$DEV" "$RT") && break
+done
 echo "device $DEV, runtime $RT"
-ID=$(xcrun simctl create odyssey "$DEV" $RT) || exit 1
+[ -n "$ID" ] || exit 1
 xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b | tail -2
 xcrun simctl help 2>&1 | grep -iE "hinge|fold|display|orient|io " || true
 xcrun simctl io "$ID" enumerate | head -60
