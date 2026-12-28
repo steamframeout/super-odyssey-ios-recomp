@@ -104,7 +104,7 @@ typedef struct {
     bool tutorial_videos;   // the game's lower-right tutorial video popups (PlayGuideMovie layouts, #335)
     int portrait_picture;   // iPhone: PORTRAIT_* (ios/layout.h) - a phone held upright: 0 auto, 1 the whole screen, 2 above the controls
     int touch_size, touch_opacity;  // iPhone: the touch controls, percent (70-140; 10-100)
-    int touch_motion;       // iPhone: how strongly moving the phone counts, percent (ios/touch.m)
+    int touch_shake;        // iPhone: how easily a flick of the phone is a swing in the game, percent (ios/flick.h)
     bool touch_haptics;     // iPhone: a tick under the finger, and the game's vibration on the phone itself
     int narrow_full;        // pictures narrower than 16:9 (16:10, 4:3): 0 the 16:9 view's height, sides cut (default),
                             // 1 its full width, taller (runtime/hle/odyssey_wide.c, #112)

@@ -950,3 +950,10 @@ test-ios-layout:
 	@mkdir -p $(B)
 	$(CC) -O1 -Wall -Iruntime -o $(B)/test_ios_layout tests/ios_layout_test.c runtime/ios/layout.c -lm
 	$(B)/test_ios_layout
+
+# runtime/ios/flick.h with made-up flicks, taps and steps
+.PHONY: test-ios-flick
+test-ios-flick:
+	@mkdir -p $(B)
+	$(CC) -O1 -Wall -D_GNU_SOURCE -Iruntime -o $(B)/test_ios_flick tests/ios_flick_test.c -lm
+	$(B)/test_ios_flick

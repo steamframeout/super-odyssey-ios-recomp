@@ -1425,9 +1425,9 @@ static void tab_display(void) {
     }
     opt_int_slider("Touch controls size", &g_settings.touch_size, 70, 140, 5, 100, "%d%%", "How large the touch controls are.");
     opt_int_slider("Touch controls opacity", &g_settings.touch_opacity, 10, 100, 5, 55, "%d%%", "How visible the touch controls are over the picture.");
-    opt_int_slider("Motion strength", &g_settings.touch_motion, 50, 400, 10, 170, "%d%%",
-                   "How strongly a shake or a flick of the phone counts in the game. Higher if throwing with motion takes too much "
-                   "force, lower if Mario throws Cappy by himself. Motion controls themselves are switched in Controls.");
+    opt_int_slider("Shake sensitivity", &g_settings.touch_shake, 50, 250, 10, 100, "%d%%",
+                   "How easily a flick of the phone throws Cappy or shakes. Higher: a lighter flick is enough. Lower it if Mario "
+                   "throws by himself. Motion controls themselves are switched in Controls.");
     opt_toggle("Phone vibration", &g_settings.touch_haptics, true,
                "The game's vibration in the phone itself, and a light tick when a touch button goes down. Off while a "
                "controller is connected: it vibrates instead.");

@@ -71,7 +71,7 @@ Settings g_settings = {
     .fsr1_sharpness = 90,
     .deband = true,
     .motion_blur = true,  // (as the Switch)
-    .touch_size = 100, .touch_opacity = 55, .touch_haptics = true, .touch_motion = 170,
+    .touch_size = 100, .touch_opacity = 55, .touch_haptics = true, .touch_shake = 100,
     .hud_quality = 0,  // (Switch: as the game draws it. The 0.4.4 sharpening, hud_sharpen, made the art look aliased - owner 2026-11-21)
     .antialias = AA_OFF,  // (owner 2026-11-20: the defaults for everyone - Off)
     .rumble = true,
@@ -644,7 +644,7 @@ void settings_load(void) {
         else if (!strcmp(key, "portrait_picture")) g_settings.portrait_picture = clampi(atoi(val), 0, 2);
         else if (!strcmp(key, "touch_size")) g_settings.touch_size = clampi(atoi(val), 70, 140);
         else if (!strcmp(key, "touch_opacity")) g_settings.touch_opacity = clampi(atoi(val), 10, 100);
-        else if (!strcmp(key, "touch_motion")) g_settings.touch_motion = clampi(atoi(val), 50, 400);
+        else if (!strcmp(key, "touch_shake")) g_settings.touch_shake = clampi(atoi(val), 50, 250);
         else if (!strcmp(key, "touch_haptics")) g_settings.touch_haptics = atoi(val) != 0;
         else if (!strcmp(key, "narrow_view")) g_settings.narrow_full = !strcmp(val, "full");
         else if (!strcmp(key, "low_latency")) { int v = atoi(val); g_settings.low_latency = v >= 0 && v <= 2 ? v : 0; }
@@ -911,7 +911,7 @@ void settings_save(void) {
     fprintf(f, "snapshot_ui = %s\n", g_settings.snapshot_clean ? "hidden" : "shown");
     fprintf(f, "tutorial_videos = %d\n", g_settings.tutorial_videos);
 #ifdef RT_IOS
-    fprintf(f, "portrait_picture = %d\ntouch_size = %d\ntouch_opacity = %d\ntouch_haptics = %d\ntouch_motion = %d\n", g_settings.portrait_picture, g_settings.touch_size, g_settings.touch_opacity, g_settings.touch_haptics, g_settings.touch_motion);
+    fprintf(f, "portrait_picture = %d\ntouch_size = %d\ntouch_opacity = %d\ntouch_haptics = %d\ntouch_shake = %d\n", g_settings.portrait_picture, g_settings.touch_size, g_settings.touch_opacity, g_settings.touch_haptics, g_settings.touch_shake);
 #endif
     fprintf(f, "narrow_view = %s\n", g_settings.narrow_full ? "full" : "cropped");
     fprintf(f, "temporal_backend = %s\n", temporal_backends[g_settings.temporal_backend]);

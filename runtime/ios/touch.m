@@ -2,6 +2,7 @@
 // virtual kind - so everything the port does with a controller (menus, remapping, motion, the walk modifier, vibration)
 // works with them as it is. The phone's own motion sensors are that controller's, and its vibration is the phone's.
 // While a real controller is connected they are gone, and the picture has the whole screen.
+#include "flick.h"
 #include "../platform.h"
 #ifdef RT_IOS
 #import <CoreHaptics/CoreHaptics.h>
@@ -260,11 +261,12 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
     case UIInterfaceOrientationPortraitUpsideDown: rx = -1, ry = 0, ux = 0, uy = -1; break;
     default: rx = 1, ry = 0, ux = 0, uy = 1; break;
     }
-    // (Apple's accelerations have the other sign from SDL's, gravity's and the hand's alike: SDL_coremotionsensor.m. A phone is moved
-    // more gently than a Joy-Con, whose swings the game waits for: the hand's part is made stronger, "Motion strength")
-    double k = g_settings.touch_motion / 100.0;
     double w[3] = {m.rotationRate.x, m.rotationRate.y, m.rotationRate.z};
-    double a[3] = {-m.gravity.x - k * m.userAcceleration.x, -m.gravity.y - k * m.userAcceleration.y, -m.gravity.z - k * m.userAcceleration.z};
+    double u[3] = {m.userAcceleration.x, m.userAcceleration.y, m.userAcceleration.z};
+    static Flick flick;
+    flick_sample(&flick, m.timestamp, u, w, g_settings.touch_shake / 100.0);
+    // (Apple's accelerations have the other sign from SDL's, gravity's and the hand's alike: SDL_coremotionsensor.m)
+    double a[3] = {-m.gravity.x - u[0], -m.gravity.y - u[1], -m.gravity.z - u[2]};
     float gyro[3] = {(float)(w[0] * rx + w[1] * ry), (float)w[2], (float)-(w[0] * ux + w[1] * uy)};
     float acc[3] = {(float)(a[0] * rx + a[1] * ry), (float)a[2], (float)-(a[0] * ux + a[1] * uy)};
     for (int i = 0; i < 3; i++) acc[i] *= SDL_STANDARD_GRAVITY;
@@ -279,7 +281,7 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
     turn = fmax(turn, sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
     if (!since) since = m.timestamp;
     if (m.timestamp - since >= 10 && lines < 60) {
-        LOG("[touch] motion: %.0f samples a second, strongest shake %.1f G, fastest turn %.1f rad/s, held %ld\n", n / (m.timestamp - since), top, turn, (long)o);
+        LOG("[touch] motion: %.0f samples a second, strongest shake %.1f G, fastest turn %.1f rad/s, %u swings so far, held %ld\n", n / (m.timestamp - since), top, turn, flick.swings, (long)o);
         n = 0, top = turn = 0, since = m.timestamp, lines++;
     }
 }
