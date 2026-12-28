@@ -39,7 +39,8 @@ if [ -d "$D/OdysseyBuilder.framework" ]; then
 elif [ -z "$SIM" ]; then echo "no OdysseyBuilder.framework: make IOS=1 ios-builder"; exit 1; fi
 xattr -cr "$APP"
 [ ! -d "$APP/Frameworks/OdysseyBuilder.framework" ] || codesign --force --sign - "$APP/Frameworks/OdysseyBuilder.framework"
-codesign --force --sign - --entitlements ios/Entitlements.plist "$APP"
+# (the simulator's Mac refuses to start an ad-hoc signed app that asks for these; it doesn't need them)
+if [ "$SIM" ]; then codesign --force --sign - "$APP"; else codesign --force --sign - --entitlements ios/Entitlements.plist "$APP"; fi
 codesign -d --entitlements - "$APP" 2>/dev/null | grep -c kernel || true
 [ -z "$SIM" ] || { echo "$APP"; exit 0; }
 rm -rf "$D/ipa" && mkdir -p "$D/ipa/Payload" && cp -R "$APP" "$D/ipa/Payload/"
