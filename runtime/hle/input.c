@@ -1006,6 +1006,13 @@ static bool shake_held(uint64_t now) {
            now < atomic_load(&shake_inject_until_ns) || now < atomic_load(&flick_inject_until_ns) ||
            now < atomic_load(&upflick_inject_until_ns) || now < atomic_load(&downflick_inject_until_ns);
 }
+#ifdef RT_IOS
+// A flick of the phone (ios/flick.h: 1 plain, 2 sideways, 3 up), as a press of the Shake, Spin throw or Up throw button swings
+void input_flick(int kind) {
+    if (!g_settings.motion || menu_input_captured()) return;
+    atomic_store(kind == 2 ? &flick_inject_until_ns : kind == 3 ? &upflick_inject_until_ns : &shake_inject_until_ns, plat_now_ns() + 250000000ull);
+}
+#endif
 // One 5 ms state into the history (motion_lock held): the readings now, through the menu gate, or the shake
 static void motion_push(uint64_t now) {
     float f[18] = {0};

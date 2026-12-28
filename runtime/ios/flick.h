@@ -1,44 +1,46 @@
-// A flick of the phone made into a swing the game takes (touch.m). The game (al::JoyPadAccelPoseAnalyzer: hle/input.c motion_push)
-// goes by the size of the acceleration averaged over six updates against the six before, a tenth of a second each: made
-// for a Joy-Con swung by the arm. A phone is flicked by the wrist, in less time than that, and turns more than it moves.
-// So the flick is found here - by the movement, or by the turn with some movement - and the game gets a swing as long and
-// as strong as the PC app's Shake button gives (100 ms on, 100 ms still, 3.5 G), in the flick's own direction; shaken on
-// and on, one after another. The turn rate, which says what kind of throw it is, stays the phone's own. Tested by tests/ios_flick_test.c.
+// A flick of the phone, found in its sensors' samples (touch.m), so that the game can be given the swing it takes for one:
+// input_flick (hle/input.c), the same as the Shake, Spin throw and Up throw buttons'. The phone's own movement handed on as it was, a throw took a
+// violent shake even at four times its strength. The game goes by the acceleration's size averaged over a tenth of a second,
+// and takes a turn before that rise for the end of a swing (hle/input.c motion_push): made for a Joy-Con swung by the
+// arm, where a wrist flicking a phone is over sooner, and turns first. Tested by tests/ios_flick_test.c.
 #pragma once
 #include <math.h>
 #include <stdbool.h>
 
-#define FLICK_SIZE 3.5  // G
-#define FLICK_ON 0.11   // s
-#define FLICK_OFF 0.10
+enum { FLICK_NONE, FLICK_SHAKE, FLICK_SIDE, FLICK_UP };  // (input_flick: a plain throw or a homing one, a spin throw, a throw upwards)
+
+#define FLICK_TIME 0.25  // s: how long input_flick swings
+#define FLICK_REST 0.10  // ... and the stillness after it, without which the next is no rise
 
 typedef struct {
-    double dir[3], until, again;  // the swing given now: its direction, its end, and when the next one may start
-    int above;                    // samples in a row that are strong enough
-    unsigned swings;
+    double again;        // when the next one may start
+    double turn[3];      // the latest turn: up / down, about the picture's face, sideways (its strongest, dying away)
+    int above;           // samples in a row that are strong enough
+    unsigned count;
 } Flick;
 
-// One sample (100 a second): t seconds, the hand's acceleration in G (gravity out), the turn rate in rad/s; `sensitivity` 1 = normal, 2 = half
-// the force. u is changed to what the game is to get.
-static inline bool flick_sample(Flick *k, double t, double u[3], const double w[3], double sensitivity) {
+// One sample (100 a second): t seconds; the hand's acceleration in G, gravity out; the turn rates in rad/s about the picture's right (+: its
+// far edge up), its face and its up axis; `sensitivity` 1 = normal, 2 = half the force. Not FLICK_NONE as a flick begins.
+static inline int flick_sample(Flick *k, double t, const double u[3], const double w[3], double sensitivity) {
     double a = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]), turn = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-    double need = 1.0 / sensitivity;
-    bool strong = a > need || (a > need * 0.4 && turn > 6.0 / sensitivity);
+    for (int i = 0; i < 3; i++) {
+        k->turn[i] *= 0.85;
+        if (fabs(w[i]) > fabs(k->turn[i])) k->turn[i] = w[i];
+    }
+    double need = 0.8 / sensitivity;
+    bool strong = a > need || (a > need * 0.4 && turn > 5.0 / sensitivity);
     k->above = strong ? k->above + 1 : 0;
-    if (t >= k->until && t >= k->again && k->above >= 2) {  // (two in a row: a tap on the glass is one)
-        k->until = t + FLICK_ON;
-        k->again = k->until + FLICK_OFF;
-        for (int i = 0; i < 3; i++) k->dir[i] = u[i] / a;
-        k->swings++;
-    }
-    if (t < k->until) {
-        if (a > 0.3) for (int i = 0; i < 3; i++) k->dir[i] = u[i] / a;
-        double size = a > FLICK_SIZE ? a : FLICK_SIZE;
-        for (int i = 0; i < 3; i++) u[i] = k->dir[i] * size;
-        return true;
-    }
-    // (between swings little gets through, so that the next one is a rise again)
-    double most = t < k->again ? 0.3 : 1.0;
-    if (a > most) for (int i = 0; i < 3; i++) u[i] *= most / a;
-    return false;
+    if (k->above < 2 || t < k->again) return FLICK_NONE;  // (two in a row: a tap on the glass is one)
+    k->again = t + FLICK_TIME + FLICK_REST;
+    k->count++;
+    double up = k->turn[0], face = fabs(k->turn[1]), side = fabs(k->turn[2]);
+    if (side > 3 && side > 1.4 * fabs(up) && side > 1.2 * face) return FLICK_SIDE;
+    if (up > 5 && up > 1.6 * side && up > 1.4 * face) return FLICK_UP;
+    return FLICK_SHAKE;
+}
+
+// What of the hand's movement the game still gets by itself: too little for a swing, so that one flick isn't two
+static inline double flick_rest(const double u[3]) {
+    double a = sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    return a > 0.3 ? 0.3 / a : 1;
 }

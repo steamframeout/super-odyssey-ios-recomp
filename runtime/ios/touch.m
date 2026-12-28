@@ -17,6 +17,8 @@
 #include "ios_app.h"
 #include "touch_view.h"
 
+void input_flick(int kind);  // runtime/hle/input.c
+
 static SDL_JoystickID g_id;
 static SDL_Joystick *g_joy;
 static _Atomic uint32_t g_rumble;  // low << 16 | high, from the game's thread
@@ -263,11 +265,14 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
     }
     double w[3] = {m.rotationRate.x, m.rotationRate.y, m.rotationRate.z};
     double u[3] = {m.userAcceleration.x, m.userAcceleration.y, m.userAcceleration.z};
-    static Flick flick;
-    flick_sample(&flick, m.timestamp, u, w, g_settings.touch_shake / 100.0);
-    // (Apple's accelerations have the other sign from SDL's, gravity's and the hand's alike: SDL_coremotionsensor.m)
-    double a[3] = {-m.gravity.x - u[0], -m.gravity.y - u[1], -m.gravity.z - u[2]};
     float gyro[3] = {(float)(w[0] * rx + w[1] * ry), (float)w[2], (float)-(w[0] * ux + w[1] * uy)};
+    static Flick flick;
+    double turn3[3] = {gyro[0], gyro[1], gyro[2]};
+    int f = flick_sample(&flick, m.timestamp, u, turn3, g_settings.touch_shake / 100.0);
+    if (f) input_flick(f);
+    double k = flick_rest(u);
+    // (Apple's accelerations have the other sign from SDL's, gravity's and the hand's alike: SDL_coremotionsensor.m)
+    double a[3] = {-m.gravity.x - k * u[0], -m.gravity.y - k * u[1], -m.gravity.z - k * u[2]};
     float acc[3] = {(float)(a[0] * rx + a[1] * ry), (float)a[2], (float)-(a[0] * ux + a[1] * uy)};
     for (int i = 0; i < 3; i++) acc[i] *= SDL_STANDARD_GRAVITY;
     Uint64 ns = (Uint64)(m.timestamp * 1e9);
@@ -281,7 +286,7 @@ static bool slides(int id) { return id >= TC_A && id <= TC_RIGHT; }
     turn = fmax(turn, sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
     if (!since) since = m.timestamp;
     if (m.timestamp - since >= 10 && lines < 60) {
-        LOG("[touch] motion: %.0f samples a second, strongest shake %.1f G, fastest turn %.1f rad/s, %u swings so far, held %ld\n", n / (m.timestamp - since), top, turn, flick.swings, (long)o);
+        LOG("[touch] motion: %.0f samples a second, strongest shake %.1f G, fastest turn %.1f rad/s, %u flicks so far, held %ld\n", n / (m.timestamp - since), top, turn, flick.count, (long)o);
         n = 0, top = turn = 0, since = m.timestamp, lines++;
     }
 }
