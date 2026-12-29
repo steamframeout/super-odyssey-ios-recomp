@@ -3,7 +3,7 @@
 The app is one IPA with no game in it. Everything after installing it happens on the phone: it reads your own copy of the
 game, rebuilds the game's code for the phone with the compiler inside the app, and starts it. No computer is involved.
 
-**State: new, and not run on a real phone by whoever wrote it.** What has been checked is under [Checked and not](#checked-and-not).
+**State: new.** It plays on one iPhone that we know of. What has been checked is under [Checked and not](#checked-and-not).
 
 ## What you need
 
@@ -92,9 +92,14 @@ Checked on a PC, with small programs of our own instead of the game:
 - the picture and the touch controls on 12 screens, both of iPhone Duo's among them, either way up and partly folded (`make test-ios-layout`)
 - the writer of the IPA with the game inside: other unzip programs read its files back unchanged
 
-Not checked by anyone yet:
+In Apple's iPhone Duo simulator (outer display only, no game files): the setup pages fit, the touch controls are in place upright and
+sideways, and the app's size follows the screen when it is turned and after leaving the app and coming back.
 
-- the app on a real iPhone, and the game itself in it: speed, heat, memory, picture, sound
+On a real iPhone, by its owner: the game starts and plays, and motion reaches it.
+
+Not checked yet:
+
+- speed, heat and memory over a longer time, on more than one iPhone
 - how long the build of the game's code takes on a phone, and whether iOS leaves it enough memory
 - StikDebug's script, SideStore's update in place and LiveContainer's Force Sign with this app
 - folding and unfolding a real iPhone Duo while playing
