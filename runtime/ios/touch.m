@@ -55,8 +55,14 @@ static bool real_pad(void) {
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     bool real = false;
-    for (int i = 0; i < n; i++) real |= ids[i] != g_id;
+    static SDL_JoystickID said;
+    for (int i = 0; i < n; i++) {
+        if (ids[i] == g_id) continue;
+        real = true;
+        if (said != ids[i]) said = ids[i], LOG("[touch] a controller is connected, the touch controls make way: %s\n", SDL_GetGamepadNameForID(ids[i]));
+    }
     SDL_free(ids);
+    if (getenv("ODYSSEY_IOS_PAGE")) return false;  // (tools/ios/sim_shots.sh pictures the touch controls)
     return real;
 }
 

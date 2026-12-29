@@ -79,6 +79,8 @@ static bool ios_gpu_ok(void) { return MTLCreateSystemDefaultDevice().supportsBCT
         [_scroll.leadingAnchor constraintEqualToAnchor:s.leadingAnchor], [_scroll.trailingAnchor constraintEqualToAnchor:s.trailingAnchor],
         [_body.topAnchor constraintEqualToAnchor:c.topAnchor constant:20], [_body.bottomAnchor constraintEqualToAnchor:c.bottomAnchor constant:-32],
         [_body.centerXAnchor constraintEqualToAnchor:s.centerXAnchor], [_body.widthAnchor constraintLessThanOrEqualToConstant:600], w,
+        // (never wider than the screen: a long line, as strong as `w`, made the page as wide as itself)
+        [_body.widthAnchor constraintLessThanOrEqualToAnchor:s.widthAnchor constant:-32],
         [c.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor]]];
     IosSetupState st;
     ios_setup_get(&st);
